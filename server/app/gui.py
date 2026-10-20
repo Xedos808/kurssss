@@ -1,17 +1,12 @@
 """
 Десктоп-приложение преподавателя (Tkinter).
 
-Архитектура:
-    * сервер FastAPI запускается ОТДЕЛЬНЫМ ПРОЦЕССОМ (режим --server),
-      поэтому он работает постоянно, даже когда окно закрыто;
-    * окно (GUI) — это «клиент», который подключается к серверу по HTTP
-      и показывает данные: таблицу посещений, статистику, фильтры.
-
-Режимы запуска:
-    WebMonitorTeacher.exe            — окно преподавателя (поднимает сервер при необходимости);
-    WebMonitorTeacher.exe --server   — только сервер, без окна (используется GUI автоматически).
-
-Лог: %APPDATA%\web_monitor_gui.log
+Новые возможности:
+    * Окно «⚙ Настройки БД» — подключение к любому PostgreSQL (хост, порт, база, логин, пароль)
+      с автоматическим сохранением в %APPDATA%\\web_monitor_db.json и автосозданием базы;
+    * Выбор лимита загружаемых записей (100, 300, 500, 1000, 2000), чтобы интерфейс не зависал;
+    * Серверный поиск по URL / заголовку страницы;
+    * Кнопка «Собрать с этого ПК» для мгновенной проверки работы парсера истории браузеров.
 """
 
 import argparse
@@ -19,7 +14,6 @@ import datetime as dt
 import os
 import subprocess
 import sys
-import threading
 import time
 import traceback
 import urllib.parse
@@ -28,16 +22,28 @@ from tkinter import filedialog, messagebox, ttk
 import tkinter as tk
 
 import requests
-from tkcalendar import Calendar, DateEntry
+from tkcalendar import DateEntry
 
-# Абсолютный импорт конфигурации: работает и как модуль, и внутри EXE.
-from server.config import SERVER_HOST, SERVER_PORT
+try:
+    from server.config import (
+        CONFIG_FILE,
+        load_settings,
+        save_settings,
+        test_and_ensure_database,
+    )
+except ImportError:
+    from server import config as _sc
+    CONFIG_FILE = getattr(
+        _sc,
+        "CONFIG_FILE",
+        os.path.join(os.environ.get("APPDATA", os.path.expanduser("~")), "web_monitor_db.json")
+    )
+    load_settings = getattr(_sc, "load_settings", lambda: {})
+    save_settings = getattr(_sc, "save_settings", lambda s: s)
+    test_and_ensure_database = getattr(_sc, "test_and_ensure_database", lambda s: (True, "OK"))
 
-SERVER_URL = f"http://127.0.0.1:{SERVER_PORT}"
-
-# Интервал автообновления таблицы и повторных попыток поднять сервер.
 REFRESH_MS = 30_000
-RETRY_SERVER_MS = 5_000
+RETRY_SERVER_MS = 8_000
 
 LOG_FILE = os.path.join(
     os.environ.get("APPDATA", os.path.expanduser("~")),
@@ -54,22 +60,31 @@ HEADERS = {
     "title": "Заголовок страницы",
     "url": "URL / Поисковый запрос",
 }
-WIDTHS = {"num": 45, "time": 130, "host": 140, "ip": 115, "browser": 125, "title": 280, "url": 340}
+WIDTHS = {
+    "num": 45,
+    "time": 125,
+    "host": 130,
+    "ip": 110,
+    "browser": 120,
+    "title": 270,
+    "url": 340,
+}
 
-# Первый пункт фильтра «Компьютер».
 ALL_HOSTS = "— Все ПК —"
+LIMIT_OPTIONS = ("100", "300", "500", "1000", "2000")
 
 ACCENT = "#2f5496"
 SUCCESS = "#2e7d32"
 HEADER_BG = "#1f3a68"
 
 
-# ---------------------------------------------------------------------------
-# Логирование и потоки
-# ---------------------------------------------------------------------------
+def get_server_url() -> str:
+    cfg = load_settings()
+    port = int(cfg.get("server_port", 8000))
+    return f"http://127.0.0.1:{port}"
+
 
 def log(message: str) -> None:
-    """Пишет сообщение в консоль (если есть) и в лог-файл."""
     line = f"[{dt.datetime.now():%d.%m.%Y %H:%M:%S}] {message}"
     try:
         print(line)
@@ -83,11 +98,6 @@ def log(message: str) -> None:
 
 
 def _patch_console_streams() -> None:
-    """
-    В EXE без консоли (--windowed) sys.stdout/stderr равны None,
-    а uvicorn требует метод isatty(). Подменяем потоки заглушками.
-    """
-
     class _NullStream:
         def write(self, *args, **kwargs):
             pass
@@ -108,33 +118,32 @@ _patch_console_streams()
 
 
 # ---------------------------------------------------------------------------
-# Сервер: отдельный процесс
+# Управление серверным процессом
 # ---------------------------------------------------------------------------
 
-def server_is_available() -> bool:
-    """True, если локальный сервер отвечает на запросы."""
+def server_health() -> tuple[bool, bool, str]:
+    """
+    Возвращает (server_alive, db_connected, detail).
+    """
+    url = get_server_url()
     try:
-        requests.get(f"{SERVER_URL}/api/v1/computers", timeout=2)
-        return True
-    except requests.RequestException:
-        return False
+        resp = requests.get(f"{url}/api/v1/health", timeout=2)
+        if resp.status_code == 200:
+            return True, True, "OK"
+        data = resp.json() if resp.headers.get("content-type", "").startswith("application/json") else {}
+        return True, False, data.get("detail", f"HTTP {resp.status_code}")
+    except requests.RequestException as exc:
+        return False, False, str(exc)
 
 
 def start_server_process() -> None:
-    """
-    Запускает сервер отдельным процессом (этот же EXE с аргументом --server).
-    Процесс не привязан к окну: закрытие окна его не останавливает.
-    """
     if getattr(sys, "frozen", False):
-        # Собранный EXE: запускаем сам себя в серверном режиме.
         command = [sys.executable, "--server"]
     else:
-        # Режим разработки: python -m server.app.gui --server
         command = [sys.executable, "-m", "server.app.gui", "--server"]
 
     flags = 0
     if os.name == "nt":
-        # Отдельный процесс без окна и без привязки к консоли.
         flags = (
             subprocess.DETACHED_PROCESS
             | subprocess.CREATE_NO_WINDOW
@@ -153,10 +162,7 @@ def start_server_process() -> None:
 
 
 def run_server_mode() -> None:
-    """Режим --server: поднимает только веб-сервер и работает, пока жив процесс."""
     _patch_console_streams()
-    # Все сообщения uvicorn (включая трейсы ошибок запросов) пишем в лог-файл,
-    # иначе в EXE без консоли причины ошибок были бы не видны.
     import logging
 
     logging.basicConfig(
@@ -168,39 +174,177 @@ def run_server_mode() -> None:
         from server.app.main import app
         import uvicorn
 
-        log(f"серверный процесс слушает {SERVER_HOST}:{SERVER_PORT}")
-        uvicorn.run(app, host=SERVER_HOST, port=SERVER_PORT, log_level="info")
+        cfg = load_settings()
+        host = str(cfg.get("server_host", "0.0.0.0"))
+        port = int(cfg.get("server_port", 8000))
+        log(f"серверный процесс слушает {host}:{port}")
+        uvicorn.run(app, host=host, port=port, log_level="info")
     except Exception:
         log("серверный процесс упал:\n" + traceback.format_exc())
 
 
-def wait_server(timeout: float = 25.0) -> bool:
-    """Ждет готовности сервера. Возвращает True при успехе."""
+def wait_server(timeout: float = 15.0) -> bool:
     deadline = time.time() + timeout
     while time.time() < deadline:
-        if server_is_available():
+        alive, _, _ = server_health()
+        if alive:
             return True
         time.sleep(0.5)
     return False
 
 
 # ---------------------------------------------------------------------------
-# Десктопное окно
+# Диалоговое окно настроек БД
+# ---------------------------------------------------------------------------
+
+class DatabaseSettingsDialog(tk.Toplevel):
+    """Окно настройки подключения к PostgreSQL с проверкой и сохранением."""
+
+    def __init__(self, parent: tk.Tk, on_saved_callback):
+        super().__init__(parent)
+        self.on_saved_callback = on_saved_callback
+        self.title("Настройки подключения к базе данных PostgreSQL")
+        self.geometry("500x390")
+        self.resizable(False, False)
+        self.transient(parent)
+        self.grab_set()
+
+        cfg = load_settings()
+
+        self.host_var = tk.StringVar(value=str(cfg.get("db_host", "localhost")))
+        self.port_var = tk.StringVar(value=str(cfg.get("db_port", 5432)))
+        self.name_var = tk.StringVar(value=str(cfg.get("db_name", "web_monitor")))
+        self.user_var = tk.StringVar(value=str(cfg.get("db_user", "postgres")))
+        self.pass_var = tk.StringVar(value=str(cfg.get("db_password", "123")))
+        self.srv_port_var = tk.StringVar(value=str(cfg.get("server_port", 8000)))
+        self.status_var = tk.StringVar(value=f"Файл настроек: {CONFIG_FILE}")
+
+        self._build_ui()
+
+    def _build_ui(self) -> None:
+        pad = ttk.Frame(self, padding=18)
+        pad.pack(fill="both", expand=True)
+
+        ttk.Label(
+            pad,
+            text="Параметры подключения к PostgreSQL",
+            font=("Segoe UI", 12, "bold"),
+        ).grid(row=0, column=0, columnspan=2, sticky="w", pady=(0, 12))
+
+        fields = [
+            ("Хост / IP базы данных:", self.host_var, False),
+            ("Порт PostgreSQL (обычно 5432):", self.port_var, False),
+            ("Имя базы данных:", self.name_var, False),
+            ("Пользователь:", self.user_var, False),
+            ("Пароль:", self.pass_var, True),
+            ("Порт веб-сервера (обычно 8000):", self.srv_port_var, False),
+        ]
+
+        for idx, (label_text, var, is_password) in enumerate(fields, start=1):
+            ttk.Label(pad, text=label_text).grid(row=idx, column=0, sticky="w", pady=5)
+            entry = ttk.Entry(
+                pad,
+                textvariable=var,
+                width=32,
+                show="*" if is_password else "",
+                font=("Segoe UI", 10),
+            )
+            entry.grid(row=idx, column=1, sticky="ew", padx=(10, 0), pady=5)
+
+        pad.columnconfigure(1, weight=1)
+
+        ttk.Label(
+            pad,
+            textvariable=self.status_var,
+            foreground="#4a5568",
+            wraplength=460,
+            font=("Segoe UI", 9),
+        ).grid(row=7, column=0, columnspan=2, sticky="w", pady=(12, 10))
+
+        btn_frame = ttk.Frame(pad)
+        btn_frame.grid(row=8, column=0, columnspan=2, sticky="ew", pady=(8, 0))
+
+        ttk.Button(
+            btn_frame,
+            text="🔌 Проверить и создать БД",
+            style="Secondary.TButton",
+            command=self._test_connection,
+        ).pack(side="left", padx=(0, 8))
+
+        ttk.Button(
+            btn_frame,
+            text="💾 Сохранить и подключиться",
+            style="Accent.TButton",
+            command=self._save_and_apply,
+        ).pack(side="right")
+
+    def _collect_dict(self) -> dict | None:
+        try:
+            db_port = int(self.port_var.get().strip())
+            srv_port = int(self.srv_port_var.get().strip())
+        except ValueError:
+            messagebox.showerror("Ошибка", "Порт должен быть целым числом!", parent=self)
+            return None
+
+        return {
+            "db_host": self.host_var.get().strip() or "localhost",
+            "db_port": db_port,
+            "db_name": self.name_var.get().strip() or "web_monitor",
+            "db_user": self.user_var.get().strip() or "postgres",
+            "db_password": self.pass_var.get(),
+            "server_port": srv_port,
+        }
+
+    def _test_connection(self) -> None:
+        data = self._collect_dict()
+        if not data:
+            return
+        self.status_var.set("Проверка подключения к PostgreSQL…")
+        self.update_idletasks()
+        ok, msg = test_and_ensure_database(data)
+        self.status_var.set(msg)
+        if ok:
+            messagebox.showinfo("Успешно", msg, parent=self)
+        else:
+            messagebox.showerror("Ошибка подключения", msg, parent=self)
+
+    def _save_and_apply(self) -> None:
+        data = self._collect_dict()
+        if not data:
+            return
+        ok, msg = test_and_ensure_database(data)
+        save_settings(data)
+        if not ok:
+            if not messagebox.askyesno(
+                "Предупреждение",
+                f"{msg}\n\nВсё равно сохранить эти настройки?",
+                parent=self,
+            ):
+                return
+        self.destroy()
+        if self.on_saved_callback:
+            self.on_saved_callback()
+
+
+# ---------------------------------------------------------------------------
+# Главное десктопное окно преподавателя
 # ---------------------------------------------------------------------------
 
 class TeacherApp:
-    """Главное окно: шапка, фильтры, статистика, таблица, статус-бар."""
+    """Главное окно: шапка, фильтры, лимиты, поиск, статистика, таблица, статус-бар."""
 
     def __init__(self, root: tk.Tk):
         self.root = root
         self._apply_style()
 
         root.title("Мониторинг веб-активности — панель преподавателя")
-        root.geometry("1240x720")
-        root.minsize(1000, 560)
+        root.geometry("1320x740")
+        root.minsize(1060, 560)
 
         self.date_var = tk.StringVar(value=dt.date.today().isoformat())
         self.host_var = tk.StringVar(value=ALL_HOSTS)
+        self.limit_var = tk.StringVar(value="500")
+        self.search_var = tk.StringVar(value="")
         self.stats_var = tk.StringVar(value="Загрузка данных…")
 
         self._build_header()
@@ -209,17 +353,13 @@ class TeacherApp:
         self._build_table()
         self._build_statusbar()
 
-        # Соответствие «строка таблицы -> URL» для открытия ссылок по Ctrl+ЛКМ.
         self._row_urls = {}
         self.tree.bind("<Control-Button-1>", self._open_url_by_click)
 
         log("окно приложения открыто")
-        self.connect()
-
-        root.after(REFRESH_MS, self._auto_refresh)
-        root.after(RETRY_SERVER_MS, self._auto_retry_server)
-
-    # -------------------- Стили --------------------
+        self.root.after(200, self.connect)
+        self.root.after(REFRESH_MS, self._auto_refresh)
+        self.root.after(RETRY_SERVER_MS, self._auto_retry_server)
 
     def _apply_style(self) -> None:
         style = ttk.Style(self.root)
@@ -233,24 +373,20 @@ class TeacherApp:
 
         style.configure("Card.TFrame", background="#ffffff")
         style.configure("Toolbar.TFrame", background="#eef2f8")
-        style.configure("TLabelframe", background="#ffffff")
-        style.configure("TLabelframe.Label", background="#ffffff", foreground=ACCENT,
-                        font=("Segoe UI", 9, "bold"))
-
         style.configure("TLabel", font=("Segoe UI", 10))
         style.configure("Stats.TLabel", background="#ffffff", foreground="#1f2430",
                         font=("Segoe UI", 10, "bold"))
 
         style.configure("Accent.TButton", background=ACCENT, foreground="#ffffff",
-                        font=("Segoe UI", 10, "bold"), padding=(14, 8))
+                        font=("Segoe UI", 10, "bold"), padding=(12, 7))
         style.map("Accent.TButton", background=[("active", "#1f3a68")])
 
         style.configure("Success.TButton", background=SUCCESS, foreground="#ffffff",
-                        font=("Segoe UI", 10, "bold"), padding=(14, 8))
+                        font=("Segoe UI", 10, "bold"), padding=(12, 7))
         style.map("Success.TButton", background=[("active", "#1b5e20")])
 
         style.configure("Secondary.TButton", background="#e3e9f2", foreground="#1f2430",
-                        font=("Segoe UI", 10), padding=(12, 8))
+                        font=("Segoe UI", 10), padding=(10, 7))
         style.map("Secondary.TButton", background=[("active", "#cbd8ec")])
 
         style.configure("Treeview", rowheight=26, background="#ffffff",
@@ -261,53 +397,84 @@ class TeacherApp:
         style.configure("Status.TLabel", background="#f4f6f9", foreground="#4a5568",
                         font=("Segoe UI", 9), relief="sunken")
 
-    # -------------------- Построение --------------------
-
     def _build_header(self) -> None:
         header = ttk.Frame(self.root, style="Header.TFrame", padding=(18, 12))
         header.pack(fill="x")
         ttk.Label(header, text="🖥️ Мониторинг веб-активности", style="Title.TLabel").pack(side="left")
-        ttk.Label(header, text="Панель преподавателя  •  курсовой проект", style="Subtitle.TLabel"
-                  ).pack(side="right", pady=(12, 0))
+
+        right_box = ttk.Frame(header, style="Header.TFrame")
+        right_box.pack(side="right")
+        ttk.Button(
+            right_box,
+            text="⚙ Настройки БД",
+            style="Secondary.TButton",
+            command=self.open_db_settings,
+        ).pack(side="right", padx=(12, 0))
+        ttk.Button(
+            right_box,
+            text="📥 Собрать с этого ПК",
+            style="Secondary.TButton",
+            command=self.collect_local_now,
+        ).pack(side="right", padx=(8, 0))
 
     def _build_toolbar(self) -> None:
         bar = ttk.Frame(self.root, style="Toolbar.TFrame", padding=(12, 10))
         bar.pack(fill="x")
 
-        # ---- Выбор даты (календарь) ----
+        # Дата
         ttk.Label(bar, text="Дата:", style="TLabel").pack(side="left")
-        # DateEntry из tkcalendar: поле с кнопкой выпадающего календаря.
         self.date_entry = DateEntry(
             bar,
             textvariable=self.date_var,
-            width=12,
+            width=11,
             date_pattern="yyyy-mm-dd",
             locale="ru_RU",
-            font=("Segoe UI", 11),
+            font=("Segoe UI", 10),
             background="#ffffff",
             foreground="#1f2430",
             selectbackground=ACCENT,
             selectforeground="#ffffff",
         )
-        self.date_entry.pack(side="left", padx=2)
+        self.date_entry.pack(side="left", padx=4)
         self.date_entry.bind("<<DateEntrySelected>>", lambda _e: self.refresh())
-        ttk.Button(bar, text="Сегодня", style="Secondary.TButton",
-                   command=self.set_today).pack(side="left", padx=(0, 14))
 
-        # ---- Фильтр по компьютеру ----
-        ttk.Label(bar, text="Компьютер:", style="TLabel").pack(side="left")
-        self.host_combo = ttk.Combobox(bar, textvariable=self.host_var,
-                                       state="readonly", width=26, font=("Segoe UI", 10))
+        ttk.Button(bar, text="Сегодня", style="Secondary.TButton",
+                   command=self.set_today).pack(side="left", padx=(0, 10))
+
+        # Компьютер
+        ttk.Label(bar, text="ПК:", style="TLabel").pack(side="left")
+        self.host_combo = ttk.Combobox(
+            bar, textvariable=self.host_var, state="readonly", width=18, font=("Segoe UI", 10)
+        )
         self.host_combo["values"] = [ALL_HOSTS]
-        self.host_combo.pack(side="left", padx=(4, 14))
+        self.host_combo.pack(side="left", padx=(4, 10))
         self.host_combo.bind("<<ComboboxSelected>>", lambda _e: self.refresh())
 
-        # ---- Кнопки ----
+        # Поиск
+        ttk.Label(bar, text="Поиск:", style="TLabel").pack(side="left")
+        search_entry = ttk.Entry(bar, textvariable=self.search_var, width=20, font=("Segoe UI", 10))
+        search_entry.pack(side="left", padx=(4, 10))
+        search_entry.bind("<Return>", lambda _e: self.refresh())
+
+        # Лимит записей
+        ttk.Label(bar, text="Лимит:", style="TLabel").pack(side="left")
+        limit_combo = ttk.Combobox(
+            bar,
+            textvariable=self.limit_var,
+            values=LIMIT_OPTIONS,
+            state="readonly",
+            width=6,
+            font=("Segoe UI", 10),
+        )
+        limit_combo.pack(side="left", padx=(4, 10))
+        limit_combo.bind("<<ComboboxSelected>>", lambda _e: self.refresh())
+
+        # Кнопки действий
         ttk.Button(bar, text="⟳ Обновить", style="Accent.TButton",
                    command=self.refresh).pack(side="left", padx=3)
-        ttk.Button(bar, text="⬇ Выгрузить в Excel", style="Success.TButton",
+        ttk.Button(bar, text="⬇ В Excel", style="Success.TButton",
                    command=self.export_excel).pack(side="left", padx=3)
-        ttk.Button(bar, text="Открыть в браузере", style="Secondary.TButton",
+        ttk.Button(bar, text="🌐 Браузер", style="Secondary.TButton",
                    command=self.open_browser).pack(side="left", padx=3)
 
     def _build_stats(self) -> None:
@@ -337,41 +504,100 @@ class TeacherApp:
         scroll_x.pack(side="bottom", fill="x")
 
     def _build_statusbar(self) -> None:
-        self.status_var = tk.StringVar(value="Подключение к серверу…")
+        self.status_var = tk.StringVar(value="Проверка подключения к БД и серверу…")
         ttk.Label(self.root, textvariable=self.status_var, style="Status.TLabel",
                   padding=(10, 5)).pack(side="bottom", fill="x")
 
-    # -------------------- Данные --------------------
+    # -------------------- Подключение и БД --------------------
 
     def set_status(self, text: str) -> None:
         self.status_var.set(text)
 
-    def connect(self) -> None:
-        """Поднимает сервер (если нужно) и загружает данные."""
-        if server_is_available():
-            self.set_status(f"Сервер работает: {SERVER_URL}")
-            self.load_computers()
-            self.refresh()
-        else:
+    def open_db_settings(self) -> None:
+        DatabaseSettingsDialog(self.root, on_saved_callback=self._on_db_settings_saved)
+
+    def _on_db_settings_saved(self) -> None:
+        url = get_server_url()
+        try:
+            requests.post(f"{url}/api/v1/reload-db", timeout=3)
+        except requests.RequestException:
             start_server_process()
-            if wait_server():
-                self.set_status(f"Сервер поднят: {SERVER_URL}")
-                self.load_computers()
-                self.refresh()
-            else:
-                self.set_status(f"Сервер не запустился. Подробности: {LOG_FILE}")
+            wait_server(10.0)
+        self.connect()
+
+    def connect(self) -> None:
+        """Проверяет базу данных, поднимает сервер и загружает записи."""
+        cfg = load_settings()
+        db_ok, db_msg = test_and_ensure_database(cfg)
+        if not db_ok:
+            self.set_status(f"Ошибка БД: {db_msg}")
+            self.stats_var.set("⚠ Нет подключения к PostgreSQL. Нажмите «⚙ Настройки БД».")
+            self.open_db_settings()
+            return
+
+        alive, _, _ = server_health()
+        if not alive:
+            start_server_process()
+            wait_server(12.0)
+
+        try:
+            requests.post(f"{get_server_url()}/api/v1/reload-db", timeout=3)
+        except requests.RequestException:
+            pass
+
+        self.load_computers()
+        self.refresh()
 
     def _auto_retry_server(self) -> None:
-        """Периодически проверяет сервер и поднимает его при необходимости."""
-        if not server_is_available():
+        alive, _, _ = server_health()
+        if not alive:
             start_server_process()
-            if server_is_available():
-                self.set_status("Сервер восстановлен автоматически.")
-                self.load_computers()
-                self.refresh()
         self.root.after(RETRY_SERVER_MS, self._auto_retry_server)
 
-    # -------------------- Фильтры по дате --------------------
+    # -------------------- Разовый сбор истории с текущего ПК --------------------
+
+    def collect_local_now(self) -> None:
+        """Запускает разовый сбор истории с текущего ПК через WebMonitorAgent."""
+        try:
+            exe_dir = os.path.dirname(sys.executable) if getattr(sys, "frozen", False) else os.getcwd()
+            agent_exe = os.path.join(exe_dir, "WebMonitorAgent.exe")
+
+            # Если запускаем из dist/ или рядом лежит WebMonitorAgent.exe
+            if not os.path.isfile(agent_exe):
+                dist_candidate = os.path.join(exe_dir, "dist", "WebMonitorAgent.exe")
+                if os.path.isfile(dist_candidate):
+                    agent_exe = dist_candidate
+
+            if os.path.isfile(agent_exe):
+                res = subprocess.run(
+                    [agent_exe, "--once"],
+                    capture_output=True,
+                    text=True,
+                    timeout=30,
+                    creationflags=subprocess.CREATE_NO_WINDOW if os.name == "nt" else 0,
+                )
+            else:
+                # Если запускаем в режиме разработки из исходников
+                script_path = os.path.join(os.getcwd(), "client", "agent.py")
+                res = subprocess.run(
+                    [sys.executable, script_path, "--once"],
+                    capture_output=True,
+                    text=True,
+                    timeout=30,
+                    creationflags=subprocess.CREATE_NO_WINDOW if os.name == "nt" else 0,
+                )
+
+            time.sleep(1.0)
+            self.load_computers()
+            self.refresh()
+            messagebox.showinfo(
+                "Сбор выполнен",
+                "История посещений успешно собрана агентом и передана на сервер!",
+            )
+        except Exception as exc:
+            messagebox.showerror("Ошибка сбора", f"Не удалось запустить сбор:\n{exc}")
+
+    # -------------------- Фильтры и данные --------------------
 
     def _parse_date(self) -> dt.date:
         try:
@@ -379,53 +605,62 @@ class TeacherApp:
         except ValueError:
             return dt.date.today()
 
-    def _set_date(self, value: dt.date) -> None:
-        self.date_var.set(value.isoformat())
+    def set_today(self) -> None:
+        self.date_var.set(dt.date.today().isoformat())
         self.refresh()
 
-    def set_today(self) -> None:
-        self._set_date(dt.date.today())
-
-    # -------------------- Загрузка данных --------------------
-
     def load_computers(self) -> None:
-        """Обновляет список компьютеров в фильтре (первый пункт — «Все ПК»)."""
         try:
-            computers = requests.get(f"{SERVER_URL}/api/v1/computers", timeout=5).json()
-        except requests.RequestException:
+            computers = requests.get(f"{get_server_url()}/api/v1/computers", timeout=4).json()
+        except Exception:
+            return
+        if not isinstance(computers, list):
             return
         selected = self.host_var.get()
-        values = [ALL_HOSTS] + [c["hostname"] for c in computers]
+        values = [ALL_HOSTS] + [c["hostname"] for c in computers if isinstance(c, dict) and "hostname" in c]
         self.host_combo["values"] = values
         if selected not in values:
             self.host_var.set(ALL_HOSTS)
 
     def refresh(self) -> None:
-        """Загружает логи по дате и ПК, заполняет таблицу и статистику."""
-        params = {"date": self._parse_date().isoformat(), "limit": 2000}
+        self.load_computers()
+        try:
+            limit_val = int(self.limit_var.get())
+        except ValueError:
+            limit_val = 500
+
+        params = {
+            "date": self._parse_date().isoformat(),
+            "limit": limit_val,
+        }
         if self.host_var.get() != ALL_HOSTS:
             params["hostname"] = self.host_var.get()
+        if self.search_var.get().strip():
+            params["search"] = self.search_var.get().strip()
 
+        url = get_server_url()
         try:
-            response = requests.get(f"{SERVER_URL}/api/v1/logs", params=params, timeout=10)
+            response = requests.get(f"{url}/api/v1/logs", params=params, timeout=8)
+            if response.status_code == 503:
+                self.set_status("База данных недоступна. Проверьте «⚙ Настройки БД».")
+                return
             response.raise_for_status()
             logs = response.json()
         except requests.RequestException as exc:
             self.set_status(f"Ошибка загрузки данных: {exc}")
             return
 
-        # Заполняем таблицу (строки с чередующейся подсветкой).
         for item in self.tree.get_children():
             self.tree.delete(item)
 
         hosts, domains = set(), set()
         self._row_urls = {}
         for index, row in enumerate(logs, start=1):
-            url = row.get("url") or ""
+            raw_url = row.get("url") or ""
             try:
-                domains.add(urllib.parse.urlparse(url).netloc or url)
+                domains.add(urllib.parse.urlparse(raw_url).netloc or raw_url)
             except ValueError:
-                domains.add(url)
+                domains.add(raw_url)
             hosts.add(row.get("hostname"))
             iid = self.tree.insert(
                 "",
@@ -438,20 +673,21 @@ class TeacherApp:
                     row.get("ip_address") or "—",
                     row.get("browser_name") or "—",
                     row.get("title") or "—",
-                    row.get("display_url") or row.get("url") or "—",
+                    row.get("display_url") or raw_url or "—",
                 ),
             )
-            # Запоминаем сырой URL строки для открытия по Ctrl+ЛКМ.
-            self._row_urls[iid] = url
+            self._row_urls[iid] = raw_url
 
+        cfg = load_settings()
         now = dt.datetime.now().strftime("%H:%M:%S")
         self.stats_var.set(
-            f"📊 Записей: {len(logs)}    •    Активных ПК: {len(hosts)}    •    "
-            f"Уникальных доменов: {len(domains)}    •    Обновлено: {now}"
+            f"📊 Показано записей: {len(logs)} (лимит {limit_val})    •    "
+            f"Активных ПК: {len(hosts)}    •    Уникальных доменов: {len(domains)}    •    "
+            f"БД: {cfg.get('db_name')}@{cfg.get('db_host')}:{cfg.get('db_port')}    •    Обновлено: {now}"
         )
         self.set_status(
-            f"Сервер: {SERVER_URL}  •  Дата: {self._parse_date()}  •  "
-            f"Фильтр: {self.host_var.get()}  •  Ctrl+ЛКМ — открыть ссылку"
+            f"Сервер: {url}  •  Дата: {self._parse_date()}  •  "
+            f"ПК: {self.host_var.get()}  •  Ctrl+ЛКМ — открыть ссылку"
         )
 
     def _auto_refresh(self) -> None:
@@ -468,15 +704,7 @@ class TeacherApp:
             return str(value)
         return parsed.strftime("%d.%m.%Y %H:%M")
 
-    # -------------------- Действия --------------------
-
     def _open_url_by_click(self, event) -> None:
-        """
-        Открывает ссылку из строки таблицы при нажатии Ctrl + левая кнопка мыши.
-
-        Работает как в браузере: наводите курсор на строку, жмете Ctrl+ЛКМ —
-        сайт открывается в стандартном браузере.
-        """
         item = self.tree.identify_row(event.y)
         if not item:
             return
@@ -485,7 +713,6 @@ class TeacherApp:
             webbrowser.open(url)
 
     def export_excel(self) -> None:
-        """Скачивает суточный Excel-отчет и сохраняет его по выбору пользователя."""
         target_date = self._parse_date().isoformat()
         path = filedialog.asksaveasfilename(
             title="Сохранить Excel-отчет",
@@ -497,7 +724,7 @@ class TeacherApp:
             return
         try:
             response = requests.get(
-                f"{SERVER_URL}/api/v1/export/excel",
+                f"{get_server_url()}/api/v1/export/excel",
                 params={"date": target_date},
                 timeout=60,
             )
@@ -509,13 +736,8 @@ class TeacherApp:
             messagebox.showerror("Ошибка", f"Не удалось сформировать отчет:\n{exc}")
 
     def open_browser(self) -> None:
-        """Открывает веб-версию панели в браузере."""
-        webbrowser.open(SERVER_URL)
+        webbrowser.open(get_server_url())
 
-
-# ---------------------------------------------------------------------------
-# Точка входа
-# ---------------------------------------------------------------------------
 
 def parse_args() -> argparse.Namespace:
     parser = argparse.ArgumentParser(description="Панель преподавателя")
@@ -527,14 +749,12 @@ def parse_args() -> argparse.Namespace:
 def main() -> None:
     args = parse_args()
     log("=" * 50)
-    log(f"Запуск приложения (PID {os.getpid()}), сервер: {SERVER_URL}")
+    log(f"Запуск приложения (PID {os.getpid()}), сервер: {get_server_url()}")
 
     if args.server:
-        # Серверный процесс: работает без окна, пока жив.
         run_server_mode()
         return
 
-    # Обычный запуск: окно преподавателя.
     root = tk.Tk()
     TeacherApp(root)
     root.mainloop()

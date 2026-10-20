@@ -1,14 +1,15 @@
 /* =========================================================================
    Логика веб-панели преподавателя:
-   загрузка списка компьютеров и логов, фильтрация, экспорт в Excel.
+   загрузка списка компьютеров и логов с поиском и лимитами, экспорт в Excel.
    ========================================================================= */
 
 const dateInput = document.getElementById("filter-date");
 const hostSelect = document.getElementById("filter-hostname");
+const searchInput = document.getElementById("filter-search");
+const limitSelect = document.getElementById("filter-limit");
 const statsEl = document.getElementById("stats");
 const tbody = document.getElementById("logs-body");
 
-// Текущая дата в локальном формате YYYY-MM-DD (не UTC, чтобы не было сдвига дня).
 function todayStr() {
   const d = new Date();
   const m = String(d.getMonth() + 1).padStart(2, "0");
@@ -16,11 +17,7 @@ function todayStr() {
   return `${d.getFullYear()}-${m}-${day}`;
 }
 
-// Экранирование HTML: данные из браузеров не должны «ломать» страницу.
 function esc(value) {
-  // Символ '&' собираем через fromCharCode, чтобы в исходном коде
-  // не было последовательностей вида & (они должны появиться
-  // только в итоговой HTML-строке).
   const amp = String.fromCharCode(38);
   return String(value ?? "")
     .replaceAll("&", amp + "amp;")
@@ -29,7 +26,6 @@ function esc(value) {
     .replaceAll('"', amp + "quot;");
 }
 
-// URL превращаем в ссылку, поисковый запрос оставляем текстом.
 function urlCell(text) {
   const safe = esc(text);
   if (/^https?:\/\//i.test(text)) {
@@ -40,30 +36,45 @@ function urlCell(text) {
 
 async function fetchJSON(url) {
   const resp = await fetch(url);
-  if (!resp.ok) throw new Error(`HTTP ${resp.status}`);
+  if (!resp.ok) {
+    let detail = `HTTP ${resp.status}`;
+    try {
+      const errJson = await resp.json();
+      if (errJson.detail) detail = errJson.detail;
+    } catch {}
+    throw new Error(detail);
+  }
   return resp.json();
 }
 
-// Заполняем выпадающий список компьютеров.
 async function loadComputers() {
   try {
     const computers = await fetchJSON("/api/v1/computers");
-    const options = computers
-      .map(
-        (c) =>
-          `<option value="${esc(c.hostname)}">${esc(c.hostname)} (${esc(c.ip_address || "—")})</option>`
-      )
-      .join("");
-    hostSelect.insertAdjacentHTML("beforeend", options);
+    const current = hostSelect.value;
+    const options =
+      `<option value="">Все компьютеры</option>` +
+      computers
+        .map(
+          (c) =>
+            `<option value="${esc(c.hostname)}">${esc(c.hostname)} (${esc(c.ip_address || "—")})</option>`
+        )
+        .join("");
+    hostSelect.innerHTML = options;
+    hostSelect.value = current;
   } catch (err) {
     console.error("Не удалось загрузить список компьютеров:", err);
   }
 }
 
-// Загружаем и отображаем логи за выбранную дату / ПК.
 async function loadLogs() {
-  const params = new URLSearchParams({ date: dateInput.value });
+  const params = new URLSearchParams({
+    date: dateInput.value,
+    limit: limitSelect ? limitSelect.value : "500",
+  });
   if (hostSelect.value) params.set("hostname", hostSelect.value);
+  if (searchInput && searchInput.value.trim()) {
+    params.set("search", searchInput.value.trim());
+  }
 
   try {
     const logs = await fetchJSON(`/api/v1/logs?${params}`);
@@ -75,7 +86,6 @@ async function loadLogs() {
   }
 }
 
-// Сводные карточки статистики.
 function renderStats(logs) {
   const hosts = new Set(logs.map((l) => l.hostname));
   const domains = new Set(
@@ -90,7 +100,7 @@ function renderStats(logs) {
   statsEl.innerHTML = `
     <div class="stat card">
       <div class="stat-value">${logs.length}</div>
-      <div class="stat-label">Посещений за день</div>
+      <div class="stat-label">Показано записей</div>
     </div>
     <div class="stat card">
       <div class="stat-value">${hosts.size}</div>
@@ -102,7 +112,6 @@ function renderStats(logs) {
     </div>`;
 }
 
-// Таблица посещений.
 function renderTable(logs) {
   if (!logs.length) {
     tbody.innerHTML =
@@ -126,7 +135,6 @@ function renderTable(logs) {
   tbody.innerHTML = rows;
 }
 
-// '2026-10-03T18:02:02' -> '03.10.2026 18:02'
 function formatTime(value) {
   if (!value) return "—";
   const d = new Date(value);
@@ -135,24 +143,30 @@ function formatTime(value) {
   return `${pad(d.getDate())}.${pad(d.getMonth() + 1)}.${d.getFullYear()} ${pad(d.getHours())}:${pad(d.getMinutes())}`;
 }
 
-// Переход по ссылке на эндпоинт экспорта — браузер сам скачает файл.
 function exportExcel() {
   const params = new URLSearchParams({ date: dateInput.value });
   window.location.href = `/api/v1/export/excel?${params}`;
 }
 
-// ---------- Подписка на события ----------
-
-document.getElementById("btn-refresh").addEventListener("click", loadLogs);
+document.getElementById("btn-refresh").addEventListener("click", () => {
+  loadComputers();
+  loadLogs();
+});
 document.getElementById("btn-export").addEventListener("click", exportExcel);
 hostSelect.addEventListener("change", loadLogs);
 dateInput.addEventListener("change", loadLogs);
-
-// ---------- Инициализация ----------
+if (limitSelect) limitSelect.addEventListener("change", loadLogs);
+if (searchInput) {
+  searchInput.addEventListener("keydown", (e) => {
+    if (e.key === "Enter") loadLogs();
+  });
+}
 
 dateInput.value = todayStr();
 loadComputers();
 loadLogs();
 
-// Автообновление панели каждые 30 секунд.
-setInterval(loadLogs, 30000);
+setInterval(() => {
+  loadComputers();
+  loadLogs();
+}, 30000);

@@ -1,5 +1,5 @@
 """
-Парсер истории Chromium-браузеров (поддержка всех профилей и защита от длинного кода).
+Парсер истории Chromium-браузеров (поддержка всех профилей, лимиты чтения и защита от сбоев).
 """
 
 import os
@@ -16,6 +16,8 @@ INTERNAL_PREFIXES = (
     "about:",
     "devtools://",
     "chrome-extension://",
+    "browser://",
+    "opera://",
 )
 
 
@@ -33,8 +35,7 @@ def datetime_to_chromium_time(dt: datetime) -> int:
     return int(delta.total_seconds() * 1_000_000)
 
 
-def read_chromium_history(history_path: str, since_ts: int) -> list:
-    """Читает посещения из базы History, добавленные ПОСЛЕ since_ts."""
+def read_chromium_history(history_path: str, since_ts: int, limit: int = 500) -> list:
     if not os.path.isfile(history_path):
         return []
 
@@ -43,6 +44,14 @@ def read_chromium_history(history_path: str, since_ts: int) -> list:
     conn = None
     try:
         shutil.copy2(history_path, tmp_db)
+
+        wal_source = history_path + "-wal"
+        if os.path.isfile(wal_source):
+            try:
+                shutil.copy2(wal_source, os.path.join(tmp_dir, "History-wal"))
+            except OSError:
+                pass
+
         conn = sqlite3.connect(f"file:{tmp_db}?mode=ro", uri=True)
         rows = conn.execute(
             """
@@ -51,19 +60,19 @@ def read_chromium_history(history_path: str, since_ts: int) -> list:
             JOIN visits AS v ON v.url = u.id
             WHERE v.visit_time > ?
             ORDER BY v.visit_time ASC
+            LIMIT ?
             """,
-            (since_ts,),
+            (since_ts, max(1, int(limit))),
         ).fetchall()
 
         result = []
         for url, title, visit_time in rows:
             if not url or url.startswith(INTERNAL_PREFIXES):
                 continue
-            
-            # Жестко очищаем от переносов строк и режем длину, чтобы не падала база
+
             clean_url = url.replace("\r", " ").replace("\n", " ").strip()[:500]
             clean_title = (title or "").replace("\r", " ").replace("\n", " ").strip()[:250]
-            
+
             if not clean_url:
                 continue
 
@@ -74,13 +83,17 @@ def read_chromium_history(history_path: str, since_ts: int) -> list:
                     "visited_at": chromium_time_to_datetime(visit_time).isoformat(
                         sep=" ", timespec="seconds"
                     ),
+                    "_raw_ts": int(visit_time),
                 }
             )
         return result
 
-    except sqlite3.DatabaseError:
+    except (sqlite3.DatabaseError, OSError):
         return []
     finally:
         if conn is not None:
-            conn.close()
+            try:
+                conn.close()
+            except Exception:
+                pass
         shutil.rmtree(tmp_dir, ignore_errors=True)

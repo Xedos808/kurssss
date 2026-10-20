@@ -1,34 +1,32 @@
 """
 Настройка SQLAlchemy: движок подключения, фабрика сессий и базовый класс моделей.
-
-Единая точка инициализации базы данных — все остальные модули
-импортируют отсюда `engine`, `SessionLocal` и `Base`.
+Поддерживает динамическое переподключение при изменении настроек БД.
 """
 
 from sqlalchemy import create_engine
 from sqlalchemy.orm import declarative_base, sessionmaker
 
-from ..config import DATABASE_URL
+from ..config import build_database_url, load_settings
 
-# Движок SQLAlchemy.
-# pool_pre_ping=True перед выдачей соединения из пула проверяет, «живо» ли оно, —
-# это спасает от ошибок после перезапуска PostgreSQL.
-engine = create_engine(DATABASE_URL, pool_pre_ping=True)
-
-# Фабрика сессий. Каждый HTTP-запрос получает собственную сессию.
+engine = create_engine(build_database_url(load_settings()), pool_pre_ping=True)
 SessionLocal = sessionmaker(autocommit=False, autoflush=False, bind=engine)
-
-# Базовый класс, от которого наследуются все ORM-модели таблиц.
 Base = declarative_base()
 
 
-def get_db():
-    """
-    FastAPI-зависимость (Dependency Injection).
+def reload_engine() -> None:
+    """Пересоздает подключение SQLAlchemy после сохранения новых настроек БД."""
+    global engine, SessionLocal
+    try:
+        engine.dispose()
+    except Exception:
+        pass
+    new_url = build_database_url(load_settings())
+    engine = create_engine(new_url, pool_pre_ping=True)
+    SessionLocal.configure(bind=engine)
 
-    Открывает сессию на время обработки запроса и гарантированно
-    закрывает её после завершения (даже при ошибке).
-    """
+
+def get_db():
+    """FastAPI-зависимость (Dependency Injection)."""
     db = SessionLocal()
     try:
         yield db

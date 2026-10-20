@@ -27,6 +27,18 @@
           <option value="">Все компьютеры</option>
         </select>
       </label>
+      <label>Поиск (URL / Заголовок)
+        <input type="text" id="filter-search" placeholder="Например: yandex, физика...">
+      </label>
+      <label>Лимит записей
+        <select id="filter-limit">
+          <option value="100">100</option>
+          <option value="300">300</option>
+          <option value="500" selected>500</option>
+          <option value="1000">1000</option>
+          <option value="2000">2000</option>
+        </select>
+      </label>
       <button id="btn-refresh" class="btn btn-primary">Обновить</button>
       <button id="btn-export" class="btn btn-success">⬇ Выгрузить в Excel</button>
     </section>

@@ -1,5 +1,6 @@
 """
 Клиентский агент мониторинга веб-активности.
+Сканирует все профили браузеров (Default, Profile 1, Profile 2 и др.) с лимитами чтения.
 """
 
 import argparse
@@ -13,9 +14,13 @@ from datetime import datetime, timedelta
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
 import requests  # noqa: E402
-import config  # noqa: E402
-from parsers import datetime_to_chromium_time, read_chromium_history  # noqa: E402
 
+try:
+    from client import config  # noqa: E402
+    from client.parsers import datetime_to_chromium_time, read_chromium_history  # noqa: E402
+except ImportError:
+    import config  # noqa: E402
+    from parsers import datetime_to_chromium_time, read_chromium_history  # noqa: E402
 
 def log(message: str) -> None:
     line = f"[{datetime.now():%d.%m.%Y %H:%M:%S}] {message}"
@@ -44,9 +49,12 @@ def get_local_ip() -> str:
 def load_state() -> dict:
     try:
         with open(config.STATE_FILE, "r", encoding="utf-8") as f:
-            return json.load(f)
+            data = json.load(f)
+            if isinstance(data, dict):
+                return data
     except (OSError, json.JSONDecodeError):
-        return {"last_read": None, "pending": []}
+        pass
+    return {"last_read": None, "pending": []}
 
 
 def save_state(state: dict) -> None:
@@ -57,32 +65,65 @@ def save_state(state: dict) -> None:
         log(f"[ошибка] не удалось сохранить состояние: {exc}")
 
 
-# Список папок, которые не содержат пользовательских профилей
+# Служебные папки внутри User Data, которые не являются пользовательскими профилями
 SKIP_DIRS = {
-    "system profile", "guest profile", "crashpad", "shadercache",
-    "grshadercache", "swreporter", "snapshots"
+    "system profile",
+    "guest profile",
+    "crashpad",
+    "shadercache",
+    "grshadercache",
+    "swreporter",
+    "snapshots",
+    "pnacl",
+    " widevinecdm",
+    " crowd Deny",
+    "component_crx_cache",
+    "extensions_crx_cache",
+    " safe browsing",
+    "firstpartySetsPreloaded",
+    "graphitedawncache",
 }
 
 
 def find_history_files(user_data_dir: str) -> list:
-    """Ищет файл History во всех профилях (Default, Profile 1, Profile 6 и т.д.)."""
+    """
+    Ищет файл History во всех профилях внутри User Data
+    (Default, Profile 1, Profile 2, кастомные профили и т.д.).
+    """
     if not user_data_dir or not os.path.isdir(user_data_dir):
         return []
 
+    # Если в конфиге случайно указали путь сразу до Default, поднимаемся в User Data
+    if os.path.basename(os.path.normpath(user_data_dir)).lower() == "default":
+        parent_dir = os.path.dirname(os.path.normpath(user_data_dir))
+        if os.path.isdir(parent_dir):
+            user_data_dir = parent_dir
+
     found = []
+    seen_paths = set()
+
+    # 1. Проверяем прямую папку (на случай нестандартной вложенности)
     direct_history = os.path.join(user_data_dir, config.HISTORY_DB)
     if os.path.isfile(direct_history):
-        found.append(direct_history)
+        norm = os.path.normcase(os.path.abspath(direct_history))
+        seen_paths.add(norm)
+        found.append(("Root", direct_history))
 
+    # 2. Обходим все подпапки первого уровня в User Data
     try:
         for entry in os.scandir(user_data_dir):
             if not entry.is_dir():
                 continue
-            if entry.name.lower() in SKIP_DIRS:
+            folder_name = entry.name.strip()
+            if folder_name.lower() in SKIP_DIRS:
                 continue
+
             candidate = os.path.join(entry.path, config.HISTORY_DB)
             if os.path.isfile(candidate):
-                found.append(candidate)
+                norm = os.path.normcase(os.path.abspath(candidate))
+                if norm not in seen_paths:
+                    seen_paths.add(norm)
+                    found.append((folder_name, candidate))
     except OSError:
         pass
 
@@ -94,38 +135,52 @@ def collect_new_logs(last_read_ts) -> tuple:
     if last_read_ts is None:
         since_ts = datetime_to_chromium_time(datetime.now() - timedelta(hours=24))
     else:
-        since_ts = last_read_ts
+        since_ts = int(last_read_ts)
 
     browser_roots = getattr(config, "BROWSER_USER_DATA", config.BROWSER_PROFILES)
     logs = []
+    max_seen_ts = since_ts
+    limit_per_profile = getattr(config, "MAX_READ_PER_PROFILE", 500)
 
     for browser_name, user_data_dir in browser_roots.items():
         history_files = find_history_files(user_data_dir)
-        for history_path in history_files:
+        for profile_name, history_path in history_files:
             try:
-                entries = read_chromium_history(history_path, since_ts)
-            except Exception:
+                entries = read_chromium_history(
+                    history_path, since_ts, limit=limit_per_profile
+                )
+            except Exception as exc:
+                log(f"[предупреждение] ошибка чтения {browser_name} ({profile_name}): {exc}")
                 entries = []
+
+            if entries:
+                log(f"Найдено {len(entries)} записей в {browser_name} [профиль: {profile_name}]")
+
             for entry in entries:
+                raw_ts = entry.pop("_raw_ts", None)
+                if raw_ts and raw_ts > max_seen_ts:
+                    max_seen_ts = raw_ts
                 entry["browser_name"] = browser_name
                 logs.append(entry)
 
     logs.sort(key=lambda item: item["visited_at"])
-    return logs, now_ts
+    next_ts = max_seen_ts if logs else max(since_ts, now_ts)
+    return logs, next_ts
 
 
 def dedupe(logs: list) -> list:
     seen = set()
     unique = []
     for item in logs:
-        url = str(item.get("url", ""))[:500]
+        url = str(item.get("url", "")).strip()[:500]
         if not url:
             continue
         item["url"] = url
         if item.get("title"):
-            item["title"] = str(item["title"])[:250]
+            item["title"] = str(item["title"]).strip()[:250]
+        item.pop("_raw_ts", None)
 
-        key = (item["browser_name"], item["url"], item["visited_at"])
+        key = (item.get("browser_name", "Unknown"), item["url"], item.get("visited_at", ""))
         if key not in seen:
             seen.add(key)
             unique.append(item)
@@ -139,8 +194,11 @@ def send_batch(payload: dict) -> bool:
             json=payload,
             timeout=config.REQUEST_TIMEOUT,
         )
+        if resp.status_code != 200:
+            log(f"Сервер вернул код {resp.status_code}: {resp.text[:200]}")
         return resp.status_code == 200
-    except requests.RequestException:
+    except requests.RequestException as exc:
+        log(f"Ошибка связи с сервером ({config.SERVER_URL}): {exc}")
         return False
 
 
@@ -150,7 +208,6 @@ def run_once(state: dict) -> None:
 
     new_logs, new_last_read = collect_new_logs(state.get("last_read"))
 
-    # Очищаем старую очередь pending на случай если там были длинные ссылки
     raw_pending = state.get("pending", []) + new_logs
     pending = dedupe(raw_pending)
 
@@ -162,15 +219,19 @@ def run_once(state: dict) -> None:
         log("новых записей нет, отправка пропущена")
         return
 
+    batch_size = getattr(config, "MAX_BATCH_SIZE", 500)
+    batch_to_send = pending[:batch_size]
+    remaining_pending = pending[batch_size:]
+
     payload = {
         "hostname": hostname,
         "ip_address": ip_address,
-        "logs": pending,
+        "logs": batch_to_send,
     }
-    log(f"отправка {len(pending)} записей...")
+    log(f"отправка {len(batch_to_send)} записей (в очереди останется {len(remaining_pending)})...")
 
     if send_batch(payload):
-        state["pending"] = []
+        state["pending"] = remaining_pending
         state["last_read"] = new_last_read
         log("сервер подтвердил прием")
     else:
@@ -225,6 +286,7 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument("--remove", action="store_true")
     parser.add_argument("--once", action="store_true")
     parser.add_argument("--interval", type=int, default=None)
+    parser.add_argument("--server-url", type=str, default=None, help="URL сервера")
     return parser.parse_args()
 
 
@@ -232,6 +294,8 @@ def main() -> None:
     args = parse_args()
     if args.interval:
         config.SEND_INTERVAL = max(5, args.interval)
+    if args.server_url:
+        config.SERVER_URL = args.server_url.rstrip("/")
     if args.install:
         install_autostart()
         return
@@ -240,7 +304,7 @@ def main() -> None:
         return
 
     log("=" * 50)
-    log(f"Агент мониторинга (PID {os.getpid()})")
+    log(f"Агент мониторинга запущен (PID {os.getpid()})")
     log(f"Сервер: {config.SERVER_URL}")
     while True:
         try:
@@ -248,7 +312,7 @@ def main() -> None:
             run_once(state)
             save_state(state)
         except Exception as exc:
-            log(f"[ошибка] {exc}")
+            log(f"[ошибка цикла] {exc}")
         if args.once:
             break
         time.sleep(config.SEND_INTERVAL)

@@ -2,14 +2,12 @@
 Основной модуль FastAPI-сервера.
 
 Эндпоинты:
+    GET  /api/v1/health        — проверка состояния сервера и подключения к БД;
     POST /api/v1/telemetry     — прием логов от клиентских агентов;
-    GET  /api/v1/logs          — выборка логов для веб-панели (JSON);
+    GET  /api/v1/logs          — выборка логов с лимитом и поиском (JSON);
     GET  /api/v1/computers     — список известных компьютеров;
     GET  /api/v1/export/excel  — скачивание суточного Excel-отчета;
     GET  /                     — веб-панель преподавателя.
-
-Запуск из корня проекта:
-    uvicorn server.app.main:app --host 0.0.0.0 --port 8000
 """
 
 import io
@@ -21,27 +19,30 @@ from fastapi import Depends, FastAPI, Query, Request
 from fastapi.responses import HTMLResponse, JSONResponse, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 from fastapi.templating import Jinja2Templates
+from sqlalchemy import or_, text
 from sqlalchemy.dialects.postgresql import insert as pg_insert
-from sqlalchemy.exc import OperationalError
+from sqlalchemy.exc import OperationalError, SQLAlchemyError
 from sqlalchemy.orm import Session
 
 from . import models, schemas
-from .database import Base, engine, get_db
+from .database import Base, get_db, reload_engine
 from .exporter import build_excel_report, format_url_or_query
 
-# Создаем таблицы, если их еще нет.
-# Для курсового проекта этого достаточно; в «боевых» проектах
-# применяются миграции (Alembic).
-Base.metadata.create_all(bind=engine)
+
+def ensure_tables() -> bool:
+    """Безопасно инициализирует таблицы в БД, не роняя процесс при ошибке пароля/порта."""
+    from . import database
+    try:
+        Base.metadata.create_all(bind=database.engine)
+        return True
+    except Exception:
+        return False
+
+
+ensure_tables()
+
 
 def _resource_path(name: str) -> Path:
-    """
-    Путь к ресурсам приложения (templates, static).
-
-    Работает и в режиме исходников, и внутри собранного EXE.
-    PyInstaller распаковывает данные (--add-data) в sys._MEIPASS,
-    сохраняя структуру пакета: ...\_MEIPASS\server\app\templates и static.
-    """
     if getattr(sys, "frozen", False):
         base = Path(sys._MEIPASS) / "server" / "app"
     else:
@@ -49,25 +50,52 @@ def _resource_path(name: str) -> Path:
     return base / name
 
 
-# Шаблоны и статика: пути, устойчивые к запуску из EXE.
 templates = Jinja2Templates(directory=str(_resource_path("templates")))
 
-app = FastAPI(title="Мониторинг веб-активности", version="1.0.0")
+app = FastAPI(title="Мониторинг веб-активности", version="1.1.0")
 app.mount("/static", StaticFiles(directory=str(_resource_path("static"))), name="static")
 
 
 # ---------------------------------------------------------------------------
-# Обработка ошибок
+# Обработка ошибок БД
 # ---------------------------------------------------------------------------
 
 @app.exception_handler(OperationalError)
 async def db_unavailable_handler(request: Request, exc: OperationalError):
-    """Если PostgreSQL недоступен — возвращаем понятный ответ с кодом 503."""
     return JSONResponse(
         status_code=503,
         content={
-            "detail": "База данных недоступна. Проверьте подключение к PostgreSQL."
+            "detail": "База данных недоступна. Проверьте настройки подключения к PostgreSQL."
         },
+    )
+
+
+@app.get("/api/v1/health")
+def health_check():
+    """Проверяет доступность сервера и текущее состояние подключения к PostgreSQL."""
+    from . import database
+    try:
+        with database.engine.connect() as conn:
+            conn.execute(text("SELECT 1"))
+        ensure_tables()
+        return {"status": "ok", "db_connected": True}
+    except SQLAlchemyError as exc:
+        return JSONResponse(
+            status_code=503,
+            content={"status": "error", "db_connected": False, "detail": str(exc)},
+        )
+
+
+@app.post("/api/v1/reload-db")
+def reload_db_endpoint():
+    """Перечитывает конфигурацию БД из файла настроек на лету."""
+    reload_engine()
+    ok = ensure_tables()
+    if ok:
+        return {"status": "ok", "db_connected": True}
+    return JSONResponse(
+        status_code=503,
+        content={"status": "error", "db_connected": False, "detail": "Не удалось подключиться к БД"},
     )
 
 
@@ -77,17 +105,7 @@ async def db_unavailable_handler(request: Request, exc: OperationalError):
 
 @app.post("/api/v1/telemetry", response_model=schemas.TelemetryResponse)
 def receive_telemetry(payload: schemas.TelemetryPayload, db: Session = Depends(get_db)):
-    """
-    Принимает пакет логов от агента.
-
-    Компьютер ищется по hostname:
-      - не найден  -> создается новая запись в computers;
-      - найден     -> обновляются ip_address и last_seen.
-
-    Новые записи добавляются в activity_logs. Вставка использует
-    ON CONFLICT DO NOTHING, поэтому дубликаты (компьютер + время + URL)
-    автоматически игнорируются базой данных.
-    """
+    ensure_tables()
     now = datetime.utcnow()
     computer = (
         db.query(models.Computer)
@@ -96,7 +114,6 @@ def receive_telemetry(payload: schemas.TelemetryPayload, db: Session = Depends(g
     )
 
     if computer is None:
-        # Первое появление компьютера в системе.
         computer = models.Computer(
             hostname=payload.hostname,
             ip_address=payload.ip_address,
@@ -104,7 +121,7 @@ def receive_telemetry(payload: schemas.TelemetryPayload, db: Session = Depends(g
             last_seen=now,
         )
         db.add(computer)
-        db.flush()  # flush, чтобы получить id нового компьютера
+        db.flush()
     else:
         computer.ip_address = payload.ip_address
         computer.last_seen = now
@@ -131,20 +148,21 @@ def receive_telemetry(payload: schemas.TelemetryPayload, db: Session = Depends(g
 
 
 # ---------------------------------------------------------------------------
-# Данные для веб-панели преподавателя
+# Данные для веб-панели и десктоп-окна преподавателя
 # ---------------------------------------------------------------------------
 
 @app.get("/api/v1/logs")
 def get_logs(
     target_date: date = Query(default=date.today(), alias="date"),
     hostname: str | None = Query(default=None, max_length=255),
-    limit: int = Query(default=1000, ge=1, le=5000),
+    search: str | None = Query(default=None, max_length=255),
+    limit: int = Query(default=500, ge=1, le=5000),
     db: Session = Depends(get_db),
 ):
     """
-    Выборка логов для веб-панели.
-    Фильтры: дата (обязательный) и имя ПК (опциональный).
+    Выборка логов с фильтрацией по дате, имени ПК, поисковой строке и строгим лимитом.
     """
+    ensure_tables()
     start = datetime.combine(target_date, datetime.min.time())
     end = datetime.combine(target_date, datetime.max.time())
 
@@ -158,6 +176,16 @@ def get_logs(
     )
     if hostname:
         query = query.filter(models.Computer.hostname == hostname)
+
+    if search and search.strip():
+        pattern = f"%{search.strip()}%"
+        query = query.filter(
+            or_(
+                models.ActivityLog.url.ilike(pattern),
+                models.ActivityLog.title.ilike(pattern),
+                models.ActivityLog.browser_name.ilike(pattern),
+            )
+        )
 
     records = (
         query.order_by(models.ActivityLog.visited_at.desc()).limit(limit).all()
@@ -180,7 +208,7 @@ def get_logs(
 
 @app.get("/api/v1/computers")
 def get_computers(db: Session = Depends(get_db)):
-    """Список всех известных системе компьютеров (для фильтра в панели)."""
+    ensure_tables()
     records = db.query(models.Computer).order_by(models.Computer.hostname).all()
     return [
         {
@@ -199,12 +227,7 @@ def get_computers(db: Session = Depends(get_db)):
 
 @app.get("/api/v1/export/excel")
 def export_excel(target_date: date = Query(default=date.today(), alias="date")):
-    """
-    Формирует суточный Excel-отчет и отдает его потоком байтов.
-
-    Заголовок Content-Disposition заставляет браузер скачать файл
-    с именем вида web_report_2026-10-03.xlsx.
-    """
+    ensure_tables()
     data = build_excel_report(target_date)
     filename = f"web_report_{target_date.isoformat()}.xlsx"
     return StreamingResponse(
@@ -222,19 +245,17 @@ def export_excel(target_date: date = Query(default=date.today(), alias="date")):
 
 @app.get("/", response_class=HTMLResponse)
 def index(request: Request):
-    """Отдает HTML-страницу панели преподавателя."""
     return templates.TemplateResponse(request=request, name="index.html")
 
 
 if __name__ == "__main__":
-    # Удобный способ запуска: python -m server.app.main
     import uvicorn
+    from ..config import load_settings
 
-    from ..config import SERVER_HOST, SERVER_PORT
-
+    cfg = load_settings()
     uvicorn.run(
         "server.app.main:app",
-        host=SERVER_HOST,
-        port=SERVER_PORT,
+        host=str(cfg.get("server_host", "0.0.0.0")),
+        port=int(cfg.get("server_port", 8000)),
         reload=True,
     )
