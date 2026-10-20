@@ -1,0 +1,10 @@
+# Серверная часть: FastAPI + PostgreSQL + отчеты в Excel
+fastapi>=0.110
+uvicorn[standard]>=0.29
+SQLAlchemy>=2.0
+psycopg2-binary>=2.9
+pandas>=2.0
+openpyxl>=3.1
+Jinja2>=3.1
+# Десктопное окно: календарь выбора даты
+tkcalendar>=1.6

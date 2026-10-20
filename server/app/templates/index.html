@@ -1,0 +1,67 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Мониторинг веб-активности — панель преподавателя</title>
+  <link rel="stylesheet" href="/static/style.css">
+</head>
+<body>
+
+  <header class="topbar">
+    <div class="container topbar-inner">
+      <h1>🖥️ Мониторинг веб-активности</h1>
+      <span class="subtitle">Панель преподавателя</span>
+    </div>
+  </header>
+
+  <main class="container">
+
+    <!-- Блок фильтров -->
+    <section class="filters card">
+      <label>Дата
+        <input type="date" id="filter-date">
+      </label>
+      <label>Компьютер
+        <select id="filter-hostname">
+          <option value="">Все компьютеры</option>
+        </select>
+      </label>
+      <button id="btn-refresh" class="btn btn-primary">Обновить</button>
+      <button id="btn-export" class="btn btn-success">⬇ Выгрузить в Excel</button>
+    </section>
+
+    <!-- Сводная статистика -->
+    <section class="stats" id="stats"></section>
+
+    <!-- Таблица посещений -->
+    <section class="card table-card">
+      <div class="table-scroll">
+        <table id="logs-table">
+          <thead>
+            <tr>
+              <th>№</th>
+              <th>Время</th>
+              <th>ПК</th>
+              <th>IP</th>
+              <th>Браузер</th>
+              <th>Заголовок страницы</th>
+              <th>URL / Поисковый запрос</th>
+            </tr>
+          </thead>
+          <tbody id="logs-body">
+            <tr><td colspan="7" class="placeholder">Загрузка данных…</td></tr>
+          </tbody>
+        </table>
+      </div>
+    </section>
+
+  </main>
+
+  <footer class="footer">
+    <div class="container">Курсовой проект • FastAPI + PostgreSQL + SQLAlchemy</div>
+  </footer>
+
+  <script src="/static/script.js"></script>
+</body>
+</html>

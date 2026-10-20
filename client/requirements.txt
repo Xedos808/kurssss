@@ -1,0 +1,2 @@
+# Клиентский агент: только requests (sqlite3/shutil/socket — из стандартной библиотеки)
+requests>=2.31
