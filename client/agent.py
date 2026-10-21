@@ -8,8 +8,26 @@ import json
 import os
 import socket
 import sys
+import ctypes
 import time
 from datetime import datetime, timedelta
+
+_agent_mutex = None
+
+
+def ensure_single_instance(mutex_name="WebMonitorAgent_SingleInstance_Mutex"):
+    """Не дает запуститься второй копии агента."""
+    global _agent_mutex
+    kernel32 = ctypes.windll.kernel32
+    _agent_mutex = kernel32.CreateMutexW(None, False, mutex_name)
+    ERROR_ALREADY_EXISTS = 183
+
+    # Если процесс уже запущен в системе — сразу тихо выходим
+    if kernel32.GetLastError() == ERROR_ALREADY_EXISTS:
+        sys.exit(0)
+
+    return _agent_mutex
+
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
@@ -21,6 +39,7 @@ try:
 except ImportError:
     import config  # noqa: E402
     from parsers import datetime_to_chromium_time, read_chromium_history  # noqa: E402
+
 
 def log(message: str) -> None:
     line = f"[{datetime.now():%d.%m.%Y %H:%M:%S}] {message}"
@@ -319,4 +338,6 @@ def main() -> None:
 
 
 if __name__ == "__main__":
+    if "--install" not in sys.argv and "--remove" not in sys.argv and "--once" not in sys.argv:
+        ensure_single_instance()
     main()

@@ -26,14 +26,15 @@ if "%TEACHER_IP%"=="" (
     set /p TEACHER_IP="Введите IP преподавателя (узнайте через ipconfig на его ПК): "
 )
 
-set "SERVER_URL=http://%TEACHER_IP%:8000"
+set "SERVER_URL=http://%TEACHER_IP%:8001"
 
-:: 5. Запись системной переменной адреса сервера
+:: 5. Запись переменной (и для текущего сеанса, и в реестр на будущее)
+set "MONITOR_SERVER_URL=%SERVER_URL%"
 setx MONITOR_SERVER_URL "%SERVER_URL%" >nul
 
-:: 6. Регистрация в автозагрузке Windows и запуск
+:: 6. Регистрация в автозагрузке и мгновенный запуск с явным указанием URL
 "%TARGET_DIR%\WebMonitorAgent.exe" --install
-start "" "%TARGET_DIR%\WebMonitorAgent.exe"
+start "" "%TARGET_DIR%\WebMonitorAgent.exe" --server-url "%SERVER_URL%"
 
 echo.
 echo ==============================================

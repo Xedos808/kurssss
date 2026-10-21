@@ -92,9 +92,6 @@
   ('_bz2.pyd',
    'C:\\Users\\1\\AppData\\Local\\Programs\\Python\\Python311\\DLLs\\_bz2.pyd',
    'EXTENSION'),
-  ('_ctypes.pyd',
-   'C:\\Users\\1\\AppData\\Local\\Programs\\Python\\Python311\\DLLs\\_ctypes.pyd',
-   'EXTENSION'),
   ('_queue.pyd',
    'C:\\Users\\1\\AppData\\Local\\Programs\\Python\\Python311\\DLLs\\_queue.pyd',
    'EXTENSION'),
@@ -116,28 +113,11 @@
   ('charset_normalizer\\md.cp311-win_amd64.pyd',
    'C:\\Users\\1\\Desktop\\kurs\\.venv\\Lib\\site-packages\\charset_normalizer\\md.cp311-win_amd64.pyd',
    'EXTENSION'),
-  ('api-ms-win-crt-filesystem-l1-1-0.dll',
-   'C:\\Program '
-   'Files\\BellSoft\\LibericaJDK-17-Full\\bin\\api-ms-win-crt-filesystem-l1-1-0.dll',
-   'BINARY'),
-  ('api-ms-win-crt-locale-l1-1-0.dll',
-   'C:\\Program '
-   'Files\\BellSoft\\LibericaJDK-17-Full\\bin\\api-ms-win-crt-locale-l1-1-0.dll',
-   'BINARY'),
-  ('api-ms-win-crt-runtime-l1-1-0.dll',
-   'C:\\Program '
-   'Files\\BellSoft\\LibericaJDK-17-Full\\bin\\api-ms-win-crt-runtime-l1-1-0.dll',
-   'BINARY'),
+  ('_ctypes.pyd',
+   'C:\\Users\\1\\AppData\\Local\\Programs\\Python\\Python311\\DLLs\\_ctypes.pyd',
+   'EXTENSION'),
   ('VCRUNTIME140.dll',
    'C:\\Users\\1\\AppData\\Local\\Programs\\Python\\Python311\\VCRUNTIME140.dll',
-   'BINARY'),
-  ('api-ms-win-crt-conio-l1-1-0.dll',
-   'C:\\Program '
-   'Files\\BellSoft\\LibericaJDK-17-Full\\bin\\api-ms-win-crt-conio-l1-1-0.dll',
-   'BINARY'),
-  ('api-ms-win-crt-stdio-l1-1-0.dll',
-   'C:\\Program '
-   'Files\\BellSoft\\LibericaJDK-17-Full\\bin\\api-ms-win-crt-stdio-l1-1-0.dll',
    'BINARY'),
   ('api-ms-win-crt-process-l1-1-0.dll',
    'C:\\Program '
@@ -147,25 +127,45 @@
    'C:\\Program '
    'Files\\BellSoft\\LibericaJDK-17-Full\\bin\\api-ms-win-crt-math-l1-1-0.dll',
    'BINARY'),
-  ('api-ms-win-crt-time-l1-1-0.dll',
+  ('api-ms-win-crt-runtime-l1-1-0.dll',
    'C:\\Program '
-   'Files\\BellSoft\\LibericaJDK-17-Full\\bin\\api-ms-win-crt-time-l1-1-0.dll',
-   'BINARY'),
-  ('api-ms-win-crt-environment-l1-1-0.dll',
-   'C:\\Program '
-   'Files\\BellSoft\\LibericaJDK-17-Full\\bin\\api-ms-win-crt-environment-l1-1-0.dll',
+   'Files\\BellSoft\\LibericaJDK-17-Full\\bin\\api-ms-win-crt-runtime-l1-1-0.dll',
    'BINARY'),
   ('api-ms-win-crt-string-l1-1-0.dll',
    'C:\\Program '
    'Files\\BellSoft\\LibericaJDK-17-Full\\bin\\api-ms-win-crt-string-l1-1-0.dll',
    'BINARY'),
-  ('api-ms-win-crt-convert-l1-1-0.dll',
+  ('api-ms-win-crt-locale-l1-1-0.dll',
    'C:\\Program '
-   'Files\\BellSoft\\LibericaJDK-17-Full\\bin\\api-ms-win-crt-convert-l1-1-0.dll',
+   'Files\\BellSoft\\LibericaJDK-17-Full\\bin\\api-ms-win-crt-locale-l1-1-0.dll',
+   'BINARY'),
+  ('api-ms-win-crt-filesystem-l1-1-0.dll',
+   'C:\\Program '
+   'Files\\BellSoft\\LibericaJDK-17-Full\\bin\\api-ms-win-crt-filesystem-l1-1-0.dll',
+   'BINARY'),
+  ('api-ms-win-crt-environment-l1-1-0.dll',
+   'C:\\Program '
+   'Files\\BellSoft\\LibericaJDK-17-Full\\bin\\api-ms-win-crt-environment-l1-1-0.dll',
+   'BINARY'),
+  ('api-ms-win-crt-stdio-l1-1-0.dll',
+   'C:\\Program '
+   'Files\\BellSoft\\LibericaJDK-17-Full\\bin\\api-ms-win-crt-stdio-l1-1-0.dll',
+   'BINARY'),
+  ('api-ms-win-crt-conio-l1-1-0.dll',
+   'C:\\Program '
+   'Files\\BellSoft\\LibericaJDK-17-Full\\bin\\api-ms-win-crt-conio-l1-1-0.dll',
+   'BINARY'),
+  ('api-ms-win-crt-time-l1-1-0.dll',
+   'C:\\Program '
+   'Files\\BellSoft\\LibericaJDK-17-Full\\bin\\api-ms-win-crt-time-l1-1-0.dll',
    'BINARY'),
   ('api-ms-win-crt-heap-l1-1-0.dll',
    'C:\\Program '
    'Files\\BellSoft\\LibericaJDK-17-Full\\bin\\api-ms-win-crt-heap-l1-1-0.dll',
+   'BINARY'),
+  ('api-ms-win-crt-convert-l1-1-0.dll',
+   'C:\\Program '
+   'Files\\BellSoft\\LibericaJDK-17-Full\\bin\\api-ms-win-crt-convert-l1-1-0.dll',
    'BINARY'),
   ('api-ms-win-crt-utility-l1-1-0.dll',
    'C:\\Program '
@@ -177,34 +177,14 @@
   ('libcrypto-3.dll',
    'C:\\Users\\1\\AppData\\Local\\Programs\\Python\\Python311\\DLLs\\libcrypto-3.dll',
    'BINARY'),
-  ('libffi-8.dll',
-   'C:\\Users\\1\\AppData\\Local\\Programs\\Python\\Python311\\DLLs\\libffi-8.dll',
-   'BINARY'),
   ('sqlite3.dll',
    'C:\\Users\\1\\AppData\\Local\\Programs\\Python\\Python311\\DLLs\\sqlite3.dll',
    'BINARY'),
+  ('libffi-8.dll',
+   'C:\\Users\\1\\AppData\\Local\\Programs\\Python\\Python311\\DLLs\\libffi-8.dll',
+   'BINARY'),
   ('ucrtbase.dll',
    'C:\\Program Files\\BellSoft\\LibericaJDK-17-Full\\bin\\ucrtbase.dll',
-   'BINARY'),
-  ('api-ms-win-core-file-l2-1-0.dll',
-   'C:\\Program '
-   'Files\\BellSoft\\LibericaJDK-17-Full\\bin\\api-ms-win-core-file-l2-1-0.dll',
-   'BINARY'),
-  ('api-ms-win-core-rtlsupport-l1-1-0.dll',
-   'C:\\Program '
-   'Files\\BellSoft\\LibericaJDK-17-Full\\bin\\api-ms-win-core-rtlsupport-l1-1-0.dll',
-   'BINARY'),
-  ('api-ms-win-core-processenvironment-l1-1-0.dll',
-   'C:\\Program '
-   'Files\\BellSoft\\LibericaJDK-17-Full\\bin\\api-ms-win-core-processenvironment-l1-1-0.dll',
-   'BINARY'),
-  ('api-ms-win-core-localization-l1-2-0.dll',
-   'C:\\Program '
-   'Files\\BellSoft\\LibericaJDK-17-Full\\bin\\api-ms-win-core-localization-l1-2-0.dll',
-   'BINARY'),
-  ('api-ms-win-core-handle-l1-1-0.dll',
-   'C:\\Program '
-   'Files\\BellSoft\\LibericaJDK-17-Full\\bin\\api-ms-win-core-handle-l1-1-0.dll',
    'BINARY'),
   ('api-ms-win-core-file-l1-2-0.dll',
    'C:\\Program '
@@ -214,9 +194,73 @@
    'C:\\Program '
    'Files\\BellSoft\\LibericaJDK-17-Full\\bin\\api-ms-win-core-errorhandling-l1-1-0.dll',
    'BINARY'),
+  ('api-ms-win-core-handle-l1-1-0.dll',
+   'C:\\Program '
+   'Files\\BellSoft\\LibericaJDK-17-Full\\bin\\api-ms-win-core-handle-l1-1-0.dll',
+   'BINARY'),
+  ('api-ms-win-core-fibers-l1-1-0.dll',
+   'C:\\Program '
+   'Files\\BellSoft\\LibericaJDK-17-Full\\bin\\api-ms-win-core-fibers-l1-1-0.dll',
+   'BINARY'),
+  ('api-ms-win-core-processenvironment-l1-1-0.dll',
+   'C:\\Program '
+   'Files\\BellSoft\\LibericaJDK-17-Full\\bin\\api-ms-win-core-processenvironment-l1-1-0.dll',
+   'BINARY'),
   ('api-ms-win-core-namedpipe-l1-1-0.dll',
    'C:\\Program '
    'Files\\BellSoft\\LibericaJDK-17-Full\\bin\\api-ms-win-core-namedpipe-l1-1-0.dll',
+   'BINARY'),
+  ('api-ms-win-core-debug-l1-1-0.dll',
+   'C:\\Program '
+   'Files\\BellSoft\\LibericaJDK-17-Full\\bin\\api-ms-win-core-debug-l1-1-0.dll',
+   'BINARY'),
+  ('api-ms-win-core-string-l1-1-0.dll',
+   'C:\\Program '
+   'Files\\BellSoft\\LibericaJDK-17-Full\\bin\\api-ms-win-core-string-l1-1-0.dll',
+   'BINARY'),
+  ('api-ms-win-core-libraryloader-l1-1-0.dll',
+   'C:\\Program '
+   'Files\\BellSoft\\LibericaJDK-17-Full\\bin\\api-ms-win-core-libraryloader-l1-1-0.dll',
+   'BINARY'),
+  ('api-ms-win-core-util-l1-1-0.dll',
+   'C:\\Program '
+   'Files\\BellSoft\\LibericaJDK-17-Full\\bin\\api-ms-win-core-util-l1-1-0.dll',
+   'BINARY'),
+  ('api-ms-win-core-processthreads-l1-1-0.dll',
+   'C:\\Program '
+   'Files\\BellSoft\\LibericaJDK-17-Full\\bin\\api-ms-win-core-processthreads-l1-1-0.dll',
+   'BINARY'),
+  ('api-ms-win-core-rtlsupport-l1-1-0.dll',
+   'C:\\Program '
+   'Files\\BellSoft\\LibericaJDK-17-Full\\bin\\api-ms-win-core-rtlsupport-l1-1-0.dll',
+   'BINARY'),
+  ('api-ms-win-core-synch-l1-2-0.dll',
+   'C:\\Program '
+   'Files\\BellSoft\\LibericaJDK-17-Full\\bin\\api-ms-win-core-synch-l1-2-0.dll',
+   'BINARY'),
+  ('api-ms-win-core-localization-l1-2-0.dll',
+   'C:\\Program '
+   'Files\\BellSoft\\LibericaJDK-17-Full\\bin\\api-ms-win-core-localization-l1-2-0.dll',
+   'BINARY'),
+  ('api-ms-win-core-file-l2-1-0.dll',
+   'C:\\Program '
+   'Files\\BellSoft\\LibericaJDK-17-Full\\bin\\api-ms-win-core-file-l2-1-0.dll',
+   'BINARY'),
+  ('api-ms-win-core-interlocked-l1-1-0.dll',
+   'C:\\Program '
+   'Files\\BellSoft\\LibericaJDK-17-Full\\bin\\api-ms-win-core-interlocked-l1-1-0.dll',
+   'BINARY'),
+  ('api-ms-win-core-datetime-l1-1-0.dll',
+   'C:\\Program '
+   'Files\\BellSoft\\LibericaJDK-17-Full\\bin\\api-ms-win-core-datetime-l1-1-0.dll',
+   'BINARY'),
+  ('api-ms-win-core-memory-l1-1-0.dll',
+   'C:\\Program '
+   'Files\\BellSoft\\LibericaJDK-17-Full\\bin\\api-ms-win-core-memory-l1-1-0.dll',
+   'BINARY'),
+  ('api-ms-win-core-console-l1-1-0.dll',
+   'C:\\Program '
+   'Files\\BellSoft\\LibericaJDK-17-Full\\bin\\api-ms-win-core-console-l1-1-0.dll',
    'BINARY'),
   ('api-ms-win-core-heap-l1-1-0.dll',
    'C:\\Program '
@@ -226,69 +270,25 @@
    'C:\\Program '
    'Files\\BellSoft\\LibericaJDK-17-Full\\bin\\api-ms-win-core-synch-l1-1-0.dll',
    'BINARY'),
-  ('api-ms-win-core-datetime-l1-1-0.dll',
+  ('api-ms-win-core-profile-l1-1-0.dll',
    'C:\\Program '
-   'Files\\BellSoft\\LibericaJDK-17-Full\\bin\\api-ms-win-core-datetime-l1-1-0.dll',
+   'Files\\BellSoft\\LibericaJDK-17-Full\\bin\\api-ms-win-core-profile-l1-1-0.dll',
    'BINARY'),
   ('api-ms-win-core-file-l1-1-0.dll',
    'C:\\Program '
    'Files\\BellSoft\\LibericaJDK-17-Full\\bin\\api-ms-win-core-file-l1-1-0.dll',
    'BINARY'),
-  ('api-ms-win-core-util-l1-1-0.dll',
+  ('api-ms-win-core-processthreads-l1-1-1.dll',
    'C:\\Program '
-   'Files\\BellSoft\\LibericaJDK-17-Full\\bin\\api-ms-win-core-util-l1-1-0.dll',
-   'BINARY'),
-  ('api-ms-win-core-libraryloader-l1-1-0.dll',
-   'C:\\Program '
-   'Files\\BellSoft\\LibericaJDK-17-Full\\bin\\api-ms-win-core-libraryloader-l1-1-0.dll',
-   'BINARY'),
-  ('api-ms-win-core-interlocked-l1-1-0.dll',
-   'C:\\Program '
-   'Files\\BellSoft\\LibericaJDK-17-Full\\bin\\api-ms-win-core-interlocked-l1-1-0.dll',
-   'BINARY'),
-  ('api-ms-win-core-memory-l1-1-0.dll',
-   'C:\\Program '
-   'Files\\BellSoft\\LibericaJDK-17-Full\\bin\\api-ms-win-core-memory-l1-1-0.dll',
+   'Files\\BellSoft\\LibericaJDK-17-Full\\bin\\api-ms-win-core-processthreads-l1-1-1.dll',
    'BINARY'),
   ('api-ms-win-core-sysinfo-l1-1-0.dll',
    'C:\\Program '
    'Files\\BellSoft\\LibericaJDK-17-Full\\bin\\api-ms-win-core-sysinfo-l1-1-0.dll',
    'BINARY'),
-  ('api-ms-win-core-processthreads-l1-1-0.dll',
-   'C:\\Program '
-   'Files\\BellSoft\\LibericaJDK-17-Full\\bin\\api-ms-win-core-processthreads-l1-1-0.dll',
-   'BINARY'),
-  ('api-ms-win-core-string-l1-1-0.dll',
-   'C:\\Program '
-   'Files\\BellSoft\\LibericaJDK-17-Full\\bin\\api-ms-win-core-string-l1-1-0.dll',
-   'BINARY'),
   ('api-ms-win-core-timezone-l1-1-0.dll',
    'C:\\Program '
    'Files\\BellSoft\\LibericaJDK-17-Full\\bin\\api-ms-win-core-timezone-l1-1-0.dll',
-   'BINARY'),
-  ('api-ms-win-core-fibers-l1-1-0.dll',
-   'C:\\Program '
-   'Files\\BellSoft\\LibericaJDK-17-Full\\bin\\api-ms-win-core-fibers-l1-1-0.dll',
-   'BINARY'),
-  ('api-ms-win-core-processthreads-l1-1-1.dll',
-   'C:\\Program '
-   'Files\\BellSoft\\LibericaJDK-17-Full\\bin\\api-ms-win-core-processthreads-l1-1-1.dll',
-   'BINARY'),
-  ('api-ms-win-core-console-l1-1-0.dll',
-   'C:\\Program '
-   'Files\\BellSoft\\LibericaJDK-17-Full\\bin\\api-ms-win-core-console-l1-1-0.dll',
-   'BINARY'),
-  ('api-ms-win-core-debug-l1-1-0.dll',
-   'C:\\Program '
-   'Files\\BellSoft\\LibericaJDK-17-Full\\bin\\api-ms-win-core-debug-l1-1-0.dll',
-   'BINARY'),
-  ('api-ms-win-core-profile-l1-1-0.dll',
-   'C:\\Program '
-   'Files\\BellSoft\\LibericaJDK-17-Full\\bin\\api-ms-win-core-profile-l1-1-0.dll',
-   'BINARY'),
-  ('api-ms-win-core-synch-l1-2-0.dll',
-   'C:\\Program '
-   'Files\\BellSoft\\LibericaJDK-17-Full\\bin\\api-ms-win-core-synch-l1-2-0.dll',
    'BINARY'),
   ('certifi\\py.typed',
    'C:\\Users\\1\\Desktop\\kurs\\.venv\\Lib\\site-packages\\certifi\\py.typed',
@@ -302,7 +302,7 @@
  [],
  False,
  False,
- 1792518097,
+ 1792607196,
  [('runw.exe',
    'C:\\Users\\1\\Desktop\\kurs\\.venv\\Lib\\site-packages\\PyInstaller\\bootloader\\Windows-64bit-intel\\runw.exe',
    'EXECUTABLE')],

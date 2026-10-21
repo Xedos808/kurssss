@@ -3,7 +3,7 @@
 
 a = Analysis(
     ['client/agent.py'],
-    pathex=['client'],
+    pathex=[],
     binaries=[],
     datas=[],
     hiddenimports=[],

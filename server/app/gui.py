@@ -6,10 +6,12 @@
       с автоматическим сохранением в %APPDATA%\\web_monitor_db.json и автосозданием базы;
     * Выбор лимита загружаемых записей (100, 300, 500, 1000, 2000), чтобы интерфейс не зависал;
     * Серверный поиск по URL / заголовку страницы;
-    * Кнопка «Собрать с этого ПК» для мгновенной проверки работы парсера истории браузеров.
+    * Кнопка «Собрать с этого ПК» для мгновенной проверки работы парсера истории браузеров;
+    * Полная защита от повторного запуска окна (Mutex) и чистое уничтожение серверных процессов.
 """
 
 import argparse
+import ctypes
 import datetime as dt
 import os
 import subprocess
@@ -118,13 +120,61 @@ _patch_console_streams()
 
 
 # ---------------------------------------------------------------------------
-# Управление серверным процессом
+# Управление процессами и блокировками
 # ---------------------------------------------------------------------------
 
+_server_subproc: subprocess.Popen | None = None
+_teacher_mutex = None
+
+
+def ensure_teacher_single_instance():
+    """Запрещает запуск второго окна преподавателя."""
+    global _teacher_mutex
+    kernel32 = ctypes.windll.kernel32
+    _teacher_mutex = kernel32.CreateMutexW(None, False, "WebMonitorTeacher_SingleInstance_Mutex")
+    if kernel32.GetLastError() == 183:  # ERROR_ALREADY_EXISTS
+        ctypes.windll.user32.MessageBoxW(
+            0,
+            "Панель преподавателя уже запущена!\nПроверьте панель задач или трей.",
+            "WebMonitor",
+            0x30,
+        )
+        sys.exit(0)
+    return _teacher_mutex
+
+
+def stop_server_process() -> None:
+    """
+    Принудительно уничтожает сервер вместе со всеми дочерними процессами Uvicorn (/T)
+    и выжидает разблокировку папки _MEI в %TEMP%.
+    """
+    global _server_subproc
+    if _server_subproc is not None:
+        pid = _server_subproc.pid
+        if os.name == "nt":
+            try:
+                # /F - принудительно, /T - всё дерево (и загрузчик, и дочерний python)
+                subprocess.run(
+                    ["taskkill", "/F", "/T", "/PID", str(pid)],
+                    stdout=subprocess.DEVNULL,
+                    stderr=subprocess.DEVNULL,
+                    creationflags=subprocess.CREATE_NO_WINDOW,
+                )
+            except Exception:
+                pass
+        else:
+            try:
+                _server_subproc.kill()
+            except Exception:
+                pass
+
+        _server_subproc = None
+        # Даем Windows время отпустить дескрипторы библиотек во временной папке
+        time.sleep(0.4)
+
+
 def server_health() -> tuple[bool, bool, str]:
-    """
-    Возвращает (server_alive, db_connected, detail).
-    """
+    """Возвращает (server_alive, db_connected, detail)."""
     url = get_server_url()
     try:
         resp = requests.get(f"{url}/api/v1/health", timeout=2)
@@ -137,28 +187,28 @@ def server_health() -> tuple[bool, bool, str]:
 
 
 def start_server_process() -> None:
+    global _server_subproc
+    stop_server_process()
+
     if getattr(sys, "frozen", False):
         command = [sys.executable, "--server"]
     else:
         command = [sys.executable, "-m", "server.app.gui", "--server"]
 
-    flags = 0
-    if os.name == "nt":
-        flags = (
-            subprocess.DETACHED_PROCESS
-            | subprocess.CREATE_NO_WINDOW
-            | subprocess.CREATE_NEW_PROCESS_GROUP
+    flags = subprocess.CREATE_NO_WINDOW if os.name == "nt" else 0
+    try:
+        _server_subproc = subprocess.Popen(
+            command,
+            cwd=os.getcwd(),
+            creationflags=flags,
+            stdin=None,
+            stdout=None,
+            stderr=None,
+            close_fds=True,
         )
-    subprocess.Popen(
-        command,
-        cwd=os.getcwd(),
-        creationflags=flags,
-        stdin=None,
-        stdout=None,
-        stderr=None,
-        close_fds=True,
-    )
-    log(f"запущен отдельный серверный процесс: {' '.join(command)}")
+        log(f"запущен серверный процесс (PID {_server_subproc.pid}): {' '.join(command)}")
+    except Exception as exc:
+        log(f"не удалось запустить серверный процесс: {exc}")
 
 
 def run_server_mode() -> None:
@@ -421,7 +471,6 @@ class TeacherApp:
         bar = ttk.Frame(self.root, style="Toolbar.TFrame", padding=(12, 10))
         bar.pack(fill="x")
 
-        # Дата
         ttk.Label(bar, text="Дата:", style="TLabel").pack(side="left")
         self.date_entry = DateEntry(
             bar,
@@ -441,7 +490,6 @@ class TeacherApp:
         ttk.Button(bar, text="Сегодня", style="Secondary.TButton",
                    command=self.set_today).pack(side="left", padx=(0, 10))
 
-        # Компьютер
         ttk.Label(bar, text="ПК:", style="TLabel").pack(side="left")
         self.host_combo = ttk.Combobox(
             bar, textvariable=self.host_var, state="readonly", width=18, font=("Segoe UI", 10)
@@ -450,13 +498,11 @@ class TeacherApp:
         self.host_combo.pack(side="left", padx=(4, 10))
         self.host_combo.bind("<<ComboboxSelected>>", lambda _e: self.refresh())
 
-        # Поиск
         ttk.Label(bar, text="Поиск:", style="TLabel").pack(side="left")
         search_entry = ttk.Entry(bar, textvariable=self.search_var, width=20, font=("Segoe UI", 10))
         search_entry.pack(side="left", padx=(4, 10))
         search_entry.bind("<Return>", lambda _e: self.refresh())
 
-        # Лимит записей
         ttk.Label(bar, text="Лимит:", style="TLabel").pack(side="left")
         limit_combo = ttk.Combobox(
             bar,
@@ -469,7 +515,6 @@ class TeacherApp:
         limit_combo.pack(side="left", padx=(4, 10))
         limit_combo.bind("<<ComboboxSelected>>", lambda _e: self.refresh())
 
-        # Кнопки действий
         ttk.Button(bar, text="⟳ Обновить", style="Accent.TButton",
                    command=self.refresh).pack(side="left", padx=3)
         ttk.Button(bar, text="⬇ В Excel", style="Success.TButton",
@@ -517,16 +562,12 @@ class TeacherApp:
         DatabaseSettingsDialog(self.root, on_saved_callback=self._on_db_settings_saved)
 
     def _on_db_settings_saved(self) -> None:
-        url = get_server_url()
-        try:
-            requests.post(f"{url}/api/v1/reload-db", timeout=3)
-        except requests.RequestException:
-            start_server_process()
-            wait_server(10.0)
+        stop_server_process()
+        start_server_process()
+        wait_server(10.0)
         self.connect()
 
     def connect(self) -> None:
-        """Проверяет базу данных, поднимает сервер и загружает записи."""
         cfg = load_settings()
         db_ok, db_msg = test_and_ensure_database(cfg)
         if not db_ok:
@@ -562,7 +603,6 @@ class TeacherApp:
             exe_dir = os.path.dirname(sys.executable) if getattr(sys, "frozen", False) else os.getcwd()
             agent_exe = os.path.join(exe_dir, "WebMonitorAgent.exe")
 
-            # Если запускаем из dist/ или рядом лежит WebMonitorAgent.exe
             if not os.path.isfile(agent_exe):
                 dist_candidate = os.path.join(exe_dir, "dist", "WebMonitorAgent.exe")
                 if os.path.isfile(dist_candidate):
@@ -577,7 +617,6 @@ class TeacherApp:
                     creationflags=subprocess.CREATE_NO_WINDOW if os.name == "nt" else 0,
                 )
             else:
-                # Если запускаем в режиме разработки из исходников
                 script_path = os.path.join(os.getcwd(), "client", "agent.py")
                 res = subprocess.run(
                     [sys.executable, script_path, "--once"],
@@ -749,16 +788,32 @@ def parse_args() -> argparse.Namespace:
 def main() -> None:
     args = parse_args()
     log("=" * 50)
-    log(f"Запуск приложения (PID {os.getpid()}), сервер: {get_server_url()}")
+    log(f"Запуск приложения (PID {os.getpid()}), сервер...")
 
+    # Если передан флаг --server, запускаем Uvicorn без окна и без мьютекса
     if args.server:
         run_server_mode()
         return
 
+    # Защита от открытия второго окна Teacher
+    ensure_teacher_single_instance()
+
     root = tk.Tk()
     TeacherApp(root)
+
+    def on_closing():
+        stop_server_process()
+        try:
+            root.destroy()
+        except Exception:
+            pass
+        os._exit(0)
+
+    root.protocol("WM_DELETE_WINDOW", on_closing)
     root.mainloop()
-    log("окно закрыто (сервер продолжает работу)")
+
+    stop_server_process()
+    os._exit(0)
 
 
 if __name__ == "__main__":
