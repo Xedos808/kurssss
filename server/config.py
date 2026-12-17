@@ -2,6 +2,8 @@
 Конфигурация серверной части системы мониторинга веб-активности.
 """
 
+from __future__ import annotations
+
 import json
 import os
 import urllib.parse

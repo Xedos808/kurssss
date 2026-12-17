@@ -10,10 +10,13 @@
     * Полная защита от повторного запуска окна (Mutex) и чистое уничтожение серверных процессов.
 """
 
+from __future__ import annotations
+
 import argparse
 import ctypes
 import datetime as dt
 import os
+import socket
 import subprocess
 import sys
 import time
@@ -80,10 +83,31 @@ SUCCESS = "#2e7d32"
 HEADER_BG = "#1f3a68"
 
 
-def get_server_url() -> str:
+def get_server_port() -> int:
     cfg = load_settings()
-    port = int(cfg.get("server_port", 8000))
-    return f"http://127.0.0.1:{port}"
+    try:
+        return int(cfg.get("server_port", 8000))
+    except (TypeError, ValueError):
+        return 8000
+
+
+def get_server_url() -> str:
+    return f"http://127.0.0.1:{get_server_port()}"
+
+
+def get_local_ip() -> str:
+    sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+    try:
+        sock.connect(("8.8.8.8", 80))
+        return sock.getsockname()[0]
+    except OSError:
+        return "127.0.0.1"
+    finally:
+        sock.close()
+
+
+def get_lan_server_url() -> str:
+    return f"http://{get_local_ip()}:{get_server_port()}"
 
 
 def log(message: str) -> None:
@@ -287,7 +311,7 @@ class DatabaseSettingsDialog(tk.Toplevel):
             ("Имя базы данных:", self.name_var, False),
             ("Пользователь:", self.user_var, False),
             ("Пароль:", self.pass_var, True),
-            ("Порт веб-сервера (обычно 8000):", self.srv_port_var, False),
+            ("Порт веб-сервера для локалки (по умолчанию 8000):", self.srv_port_var, False),
         ]
 
         for idx, (label_text, var, is_password) in enumerate(fields, start=1):
@@ -336,6 +360,10 @@ class DatabaseSettingsDialog(tk.Toplevel):
             messagebox.showerror("Ошибка", "Порт должен быть целым числом!", parent=self)
             return None
 
+        if not (1 <= db_port <= 65535) or not (1 <= srv_port <= 65535):
+            messagebox.showerror("Ошибка", "Порт должен быть в диапазоне от 1 до 65535!", parent=self)
+            return None
+
         return {
             "db_host": self.host_var.get().strip() or "localhost",
             "db_port": db_port,
@@ -371,6 +399,92 @@ class DatabaseSettingsDialog(tk.Toplevel):
                 parent=self,
             ):
                 return
+        self.destroy()
+        if self.on_saved_callback:
+            self.on_saved_callback()
+
+
+class ServerPortDialog(tk.Toplevel):
+    """Быстрое окно смены порта локального сервера (для подключения учеников по сети)."""
+
+    def __init__(self, parent: tk.Tk, on_saved_callback):
+        super().__init__(parent)
+        self.on_saved_callback = on_saved_callback
+        self.title("Порт сервера для локальной сети")
+        self.geometry("460x235")
+        self.resizable(False, False)
+        self.transient(parent)
+        self.grab_set()
+
+        self.local_ip = get_local_ip()
+        self.port_var = tk.StringVar(value=str(get_server_port()))
+        self.preview_var = tk.StringVar(value=f"Адрес для учеников: http://{self.local_ip}:{get_server_port()}")
+        self.port_var.trace_add("write", self._update_preview)
+
+        self._build_ui()
+
+    def _update_preview(self, *_args) -> None:
+        raw = self.port_var.get().strip() or "8000"
+        self.preview_var.set(f"Адрес для учеников: http://{self.local_ip}:{raw}")
+
+    def _build_ui(self) -> None:
+        pad = ttk.Frame(self, padding=18)
+        pad.pack(fill="both", expand=True)
+
+        ttk.Label(
+            pad,
+            text="Настройка порта локальной сети",
+            font=("Segoe UI", 12, "bold"),
+        ).grid(row=0, column=0, columnspan=2, sticky="w", pady=(0, 10))
+
+        ttk.Label(pad, text="Ваш IP в локальной сети:").grid(row=1, column=0, sticky="w", pady=4)
+        ttk.Label(pad, text=self.local_ip, font=("Segoe UI", 10, "bold")).grid(
+            row=1, column=1, sticky="w", padx=(10, 0), pady=4
+        )
+
+        ttk.Label(pad, text="Порт сервера (1–65535):").grid(row=2, column=0, sticky="w", pady=6)
+        entry = ttk.Entry(pad, textvariable=self.port_var, width=16, font=("Segoe UI", 10))
+        entry.grid(row=2, column=1, sticky="w", padx=(10, 0), pady=6)
+        entry.focus_set()
+        entry.select_range(0, "end")
+        entry.bind("<Return>", lambda _e: self._apply())
+
+        ttk.Label(
+            pad,
+            textvariable=self.preview_var,
+            foreground="#1f3a68",
+            font=("Segoe UI", 9, "bold"),
+        ).grid(row=3, column=0, columnspan=2, sticky="w", pady=(10, 12))
+
+        btn_frame = ttk.Frame(pad)
+        btn_frame.grid(row=4, column=0, columnspan=2, sticky="ew")
+
+        ttk.Button(
+            btn_frame,
+            text="Отмена",
+            style="Secondary.TButton",
+            command=self.destroy,
+        ).pack(side="left")
+
+        ttk.Button(
+            btn_frame,
+            text="💾 Применить порт и перезапустить сервер",
+            style="Accent.TButton",
+            command=self._apply,
+        ).pack(side="right")
+
+    def _apply(self) -> None:
+        raw = self.port_var.get().strip()
+        try:
+            new_port = int(raw)
+        except ValueError:
+            messagebox.showerror("Ошибка", "Порт должен быть целым числом!", parent=self)
+            return
+        if not (1 <= new_port <= 65535):
+            messagebox.showerror("Ошибка", "Порт должен быть в диапазоне от 1 до 65535!", parent=self)
+            return
+
+        save_settings({"server_port": new_port})
         self.destroy()
         if self.on_saved_callback:
             self.on_saved_callback()
@@ -459,7 +573,14 @@ class TeacherApp:
             text="⚙ Настройки БД",
             style="Secondary.TButton",
             command=self.open_db_settings,
-        ).pack(side="right", padx=(12, 0))
+        ).pack(side="right", padx=(8, 0))
+        self.port_btn = ttk.Button(
+            right_box,
+            text=f"🔌 Порт: {get_server_port()}",
+            style="Secondary.TButton",
+            command=self.open_port_settings,
+        )
+        self.port_btn.pack(side="right", padx=(8, 0))
         ttk.Button(
             right_box,
             text="📥 Собрать с этого ПК",
@@ -561,7 +682,17 @@ class TeacherApp:
     def open_db_settings(self) -> None:
         DatabaseSettingsDialog(self.root, on_saved_callback=self._on_db_settings_saved)
 
+    def open_port_settings(self) -> None:
+        ServerPortDialog(self.root, on_saved_callback=self._on_db_settings_saved)
+
+    def _update_port_button(self) -> None:
+        if hasattr(self, "port_btn"):
+            self.port_btn.configure(text=f"🔌 Порт: {get_server_port()}")
+
     def _on_db_settings_saved(self) -> None:
+        self._update_port_button()
+        self.set_status(f"Перезапуск сервера на порту {get_server_port()}…")
+        self.root.update_idletasks()
         stop_server_process()
         start_server_process()
         wait_server(10.0)
@@ -610,7 +741,7 @@ class TeacherApp:
 
             if os.path.isfile(agent_exe):
                 res = subprocess.run(
-                    [agent_exe, "--once"],
+                    [agent_exe, "--once", "--server-url", get_server_url()],
                     capture_output=True,
                     text=True,
                     timeout=30,
@@ -619,7 +750,7 @@ class TeacherApp:
             else:
                 script_path = os.path.join(os.getcwd(), "client", "agent.py")
                 res = subprocess.run(
-                    [sys.executable, script_path, "--once"],
+                    [sys.executable, script_path, "--once", "--server-url", get_server_url()],
                     capture_output=True,
                     text=True,
                     timeout=30,
@@ -724,8 +855,9 @@ class TeacherApp:
             f"Активных ПК: {len(hosts)}    •    Уникальных доменов: {len(domains)}    •    "
             f"БД: {cfg.get('db_name')}@{cfg.get('db_host')}:{cfg.get('db_port')}    •    Обновлено: {now}"
         )
+        self._update_port_button()
         self.set_status(
-            f"Сервер: {url}  •  Дата: {self._parse_date()}  •  "
+            f"Сеть: {get_lan_server_url()}  •  Локально: {url}  •  Дата: {self._parse_date()}  •  "
             f"ПК: {self.host_var.get()}  •  Ctrl+ЛКМ — открыть ссылку"
         )
 

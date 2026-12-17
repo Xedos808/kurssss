@@ -19,14 +19,20 @@ if errorlevel 1 (
     exit /b 1
 )
 
-:: 4. Определение IP преподавателя
+:: 4. Определение IP и порта сервера преподавателя
 set "TEACHER_IP=%~1"
 if "%TEACHER_IP%"=="" (
     echo.
-    set /p TEACHER_IP="Введите IP преподавателя (узнайте через ipconfig на его ПК): "
+    set /p TEACHER_IP="Введите IP преподавателя (указан в приложении или через ipconfig): "
 )
 
-set "SERVER_URL=http://%TEACHER_IP%:8001"
+set "TEACHER_PORT=%~2"
+if "%TEACHER_PORT%"=="" (
+    set /p TEACHER_PORT="Введите порт сервера преподавателя (Enter = 8000): "
+)
+if "%TEACHER_PORT%"=="" set "TEACHER_PORT=8000"
+
+set "SERVER_URL=http://%TEACHER_IP%:%TEACHER_PORT%"
 
 :: 5. Запись переменной (и для текущего сеанса, и в реестр на будущее)
 set "MONITOR_SERVER_URL=%SERVER_URL%"

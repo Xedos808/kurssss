@@ -14,6 +14,7 @@ import io
 import sys
 from datetime import date, datetime
 from pathlib import Path
+from typing import Optional
 
 from fastapi import Depends, FastAPI, Query, Request
 from fastapi.responses import HTMLResponse, JSONResponse, StreamingResponse
@@ -154,8 +155,8 @@ def receive_telemetry(payload: schemas.TelemetryPayload, db: Session = Depends(g
 @app.get("/api/v1/logs")
 def get_logs(
     target_date: date = Query(default=date.today(), alias="date"),
-    hostname: str | None = Query(default=None, max_length=255),
-    search: str | None = Query(default=None, max_length=255),
+    hostname: Optional[str] = Query(default=None, max_length=255),
+    search: Optional[str] = Query(default=None, max_length=255),
     limit: int = Query(default=500, ge=1, le=5000),
     db: Session = Depends(get_db),
 ):
