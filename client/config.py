@@ -10,6 +10,9 @@ import os
 # Адрес сервера преподавателя (FastAPI).
 SERVER_URL = os.environ.get("MONITOR_SERVER_URL", "http://127.0.0.1:8000")
 
+# Служебный UDP-порт для автопоиска сервера преподавателя в локальной сети (при смене IP или порта).
+DISCOVERY_PORT = int(os.environ.get("MONITOR_DISCOVERY_PORT", "45888"))
+
 # Интервал опроса браузеров и отправки данных, секунды.
 SEND_INTERVAL = int(os.environ.get("MONITOR_SEND_INTERVAL", "60"))
 

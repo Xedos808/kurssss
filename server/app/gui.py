@@ -15,10 +15,12 @@ from __future__ import annotations
 import argparse
 import ctypes
 import datetime as dt
+import json
 import os
 import socket
 import subprocess
 import sys
+import threading
 import time
 import traceback
 import urllib.parse
@@ -81,6 +83,12 @@ LIMIT_OPTIONS = ("100", "300", "500", "1000", "2000")
 ACCENT = "#2f5496"
 SUCCESS = "#2e7d32"
 HEADER_BG = "#1f3a68"
+
+DISCOVERY_PORT = int(os.environ.get("MONITOR_DISCOVERY_PORT", "45888"))
+DISCOVERY_MAGIC = b"WEBMONITOR_DISCOVER_V1"
+
+_http = requests.Session()
+_http.trust_env = False
 
 
 def get_server_port() -> int:
@@ -201,7 +209,7 @@ def server_health() -> tuple[bool, bool, str]:
     """Возвращает (server_alive, db_connected, detail)."""
     url = get_server_url()
     try:
-        resp = requests.get(f"{url}/api/v1/health", timeout=2)
+        resp = _http.get(f"{url}/api/v1/health", timeout=2)
         if resp.status_code == 200:
             return True, True, "OK"
         data = resp.json() if resp.headers.get("content-type", "").startswith("application/json") else {}
@@ -235,6 +243,40 @@ def start_server_process() -> None:
         log(f"не удалось запустить серверный процесс: {exc}")
 
 
+def _start_discovery_responder(server_port: int) -> None:
+    """Фоновый UDP-маяк: отвечает агентам текущим портом сервера при смене IP или порта."""
+    def _loop():
+        sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+        try:
+            sock.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+            sock.bind(("0.0.0.0", DISCOVERY_PORT))
+            log(f"UDP-автопоиск активен на порту {DISCOVERY_PORT} (HTTP-порт: {server_port})")
+            reply = json.dumps(
+                {
+                    "service": "WebMonitor",
+                    "port": int(server_port),
+                    "hostname": socket.gethostname(),
+                }
+            ).encode("utf-8")
+            while True:
+                try:
+                    data, addr = sock.recvfrom(512)
+                    if data.strip() == DISCOVERY_MAGIC:
+                        sock.sendto(reply, addr)
+                except OSError:
+                    break
+        except OSError as exc:
+            log(f"UDP-автопоиск недоступен на порту {DISCOVERY_PORT}: {exc}")
+        finally:
+            try:
+                sock.close()
+            except Exception:
+                pass
+
+    t = threading.Thread(target=_loop, daemon=True)
+    t.start()
+
+
 def run_server_mode() -> None:
     _patch_console_streams()
     import logging
@@ -251,6 +293,7 @@ def run_server_mode() -> None:
         cfg = load_settings()
         host = str(cfg.get("server_host", "0.0.0.0"))
         port = int(cfg.get("server_port", 8000))
+        _start_discovery_responder(port)
         log(f"серверный процесс слушает {host}:{port}")
         uvicorn.run(app, host=host, port=port, log_level="info")
     except Exception:
@@ -713,7 +756,7 @@ class TeacherApp:
             wait_server(12.0)
 
         try:
-            requests.post(f"{get_server_url()}/api/v1/reload-db", timeout=3)
+            _http.post(f"{get_server_url()}/api/v1/reload-db", timeout=3)
         except requests.RequestException:
             pass
 
@@ -781,7 +824,7 @@ class TeacherApp:
 
     def load_computers(self) -> None:
         try:
-            computers = requests.get(f"{get_server_url()}/api/v1/computers", timeout=4).json()
+            computers = _http.get(f"{get_server_url()}/api/v1/computers", timeout=4).json()
         except Exception:
             return
         if not isinstance(computers, list):
@@ -810,7 +853,7 @@ class TeacherApp:
 
         url = get_server_url()
         try:
-            response = requests.get(f"{url}/api/v1/logs", params=params, timeout=8)
+            response = _http.get(f"{url}/api/v1/logs", params=params, timeout=8)
             if response.status_code == 503:
                 self.set_status("База данных недоступна. Проверьте «⚙ Настройки БД».")
                 return
@@ -894,7 +937,7 @@ class TeacherApp:
         if not path:
             return
         try:
-            response = requests.get(
+            response = _http.get(
                 f"{get_server_url()}/api/v1/export/excel",
                 params={"date": target_date},
                 timeout=60,

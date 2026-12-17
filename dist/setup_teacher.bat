@@ -79,13 +79,19 @@ if %CHECK_PORT% GTR 65535 (
 
 :: 4. Настройка брандмауэра Windows (удаляет только старое правило WebMonitor, чужие не трогает)
 echo.
-echo [2/4] Открытие порта TCP %SERVER_PORT% в брандмауэре Windows...
+echo [2/4] Открытие порта TCP %SERVER_PORT% и UDP 45888 (автопоиск) в брандмауэре Windows...
 netsh advfirewall firewall delete rule name="WebMonitor" >nul 2>&1
 netsh advfirewall firewall add rule name="WebMonitor" dir=in action=allow protocol=TCP localport=%SERVER_PORT% >nul 2>&1
 if errorlevel 1 (
     echo       [ОШИБКА] Не удалось добавить правило брандмауэра для порта %SERVER_PORT%.
 ) else (
     echo       [OK] Входящий порт TCP %SERVER_PORT% открыт (правило "WebMonitor").
+)
+
+netsh advfirewall firewall delete rule name="WebMonitorDiscovery" >nul 2>&1
+netsh advfirewall firewall add rule name="WebMonitorDiscovery" dir=in action=allow protocol=UDP localport=45888 >nul 2>&1
+if not errorlevel 1 (
+    echo       [OK] Порт автопоиска UDP 45888 открыт (правило "WebMonitorDiscovery").
 )
 
 if exist "%~dp0WebMonitorTeacher.exe" (

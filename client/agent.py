@@ -10,6 +10,7 @@ import socket
 import sys
 import ctypes
 import time
+import urllib.parse
 from datetime import datetime, timedelta
 
 _agent_mutex = None
@@ -206,12 +207,67 @@ def dedupe(logs: list) -> list:
     return unique
 
 
+DISCOVERY_MAGIC = b"WEBMONITOR_DISCOVER_V1"
+
+_http = requests.Session()
+_http.trust_env = False
+
+
+def discover_server_url(current_url: str, timeout: float = 2.0):
+    """
+    Ищет сервер WebMonitor в локальной сети по UDP (сначала unicast на прежний IP,
+    затем broadcast 255.255.255.255). Возвращает 'http://<ip>:<port>' или None.
+    """
+    disc_port = getattr(config, "DISCOVERY_PORT", 45888)
+    targets = []
+    try:
+        host = urllib.parse.urlparse(current_url).hostname
+        if host and host not in ("localhost", "127.0.0.1"):
+            targets.append((host, disc_port))
+    except Exception:
+        pass
+    targets.append(("255.255.255.255", disc_port))
+    targets.append(("127.0.0.1", disc_port))
+
+    sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+    try:
+        sock.setsockopt(socket.SOL_SOCKET, socket.SO_BROADCAST, 1)
+        sock.settimeout(timeout)
+        for target in targets:
+            try:
+                sock.sendto(DISCOVERY_MAGIC, target)
+            except OSError:
+                continue
+
+        deadline = time.time() + timeout
+        while time.time() < deadline:
+            remaining = max(0.1, deadline - time.time())
+            sock.settimeout(remaining)
+            try:
+                data, addr = sock.recvfrom(1024)
+            except socket.timeout:
+                break
+            except OSError:
+                break
+            try:
+                info = json.loads(data.decode("utf-8", errors="ignore"))
+                if info.get("service") == "WebMonitor" and int(info.get("port", 0)) > 0:
+                    found_port = int(info["port"])
+                    found_ip = addr[0]
+                    return f"http://{found_ip}:{found_port}"
+            except Exception:
+                continue
+    finally:
+        sock.close()
+    return None
+
+
 def send_batch(payload: dict) -> bool:
     try:
-        resp = requests.post(
+        resp = _http.post(
             f"{config.SERVER_URL}/api/v1/telemetry",
             json=payload,
-            timeout=config.REQUEST_TIMEOUT,
+            timeout=(4, config.REQUEST_TIMEOUT),
         )
         if resp.status_code != 200:
             log(f"Сервер вернул код {resp.status_code}: {resp.text[:200]}")
@@ -221,9 +277,13 @@ def send_batch(payload: dict) -> bool:
         return False
 
 
-def run_once(state: dict) -> None:
+def run_once(state: dict, explicit_url: bool = False) -> None:
     hostname = socket.gethostname()
     ip_address = get_local_ip()
+
+    # Если ранее автопоиск нашёл рабочий адрес и URL не задан явно флагом --server-url — используем его
+    if not explicit_url and state.get("discovered_url"):
+        config.SERVER_URL = str(state["discovered_url"]).rstrip("/")
 
     new_logs, new_last_read = collect_new_logs(state.get("last_read"))
 
@@ -239,23 +299,39 @@ def run_once(state: dict) -> None:
         return
 
     batch_size = getattr(config, "MAX_BATCH_SIZE", 500)
-    batch_to_send = pending[:batch_size]
-    remaining_pending = pending[batch_size:]
+    discovered_tried = False
 
-    payload = {
-        "hostname": hostname,
-        "ip_address": ip_address,
-        "logs": batch_to_send,
-    }
-    log(f"отправка {len(batch_to_send)} записей (в очереди останется {len(remaining_pending)})...")
+    while pending:
+        batch_to_send = pending[:batch_size]
+        remaining_pending = pending[batch_size:]
 
-    if send_batch(payload):
-        state["pending"] = remaining_pending
-        state["last_read"] = new_last_read
-        log("сервер подтвердил прием")
-    else:
-        state["pending"] = pending
-        log("сервер недоступен, логи сохранены в очереди")
+        payload = {
+            "hostname": hostname,
+            "ip_address": ip_address,
+            "logs": batch_to_send,
+        }
+        log(f"отправка {len(batch_to_send)} записей (в очереди останется {len(remaining_pending)})...")
+
+        sent = send_batch(payload)
+        if not sent and not discovered_tried:
+            discovered_tried = True
+            found_url = discover_server_url(config.SERVER_URL)
+            if found_url:
+                log(f"автопоиск: найден сервер WebMonitor -> {found_url}")
+                config.SERVER_URL = found_url
+                state["discovered_url"] = found_url
+                sent = send_batch(payload)
+
+        if sent:
+            pending = remaining_pending
+            state["pending"] = pending
+            state["last_read"] = new_last_read
+            state["discovered_url"] = config.SERVER_URL
+            log("сервер подтвердил прием")
+        else:
+            state["pending"] = pending
+            log("сервер недоступен, логи сохранены в очереди")
+            break
 
 
 def install_autostart() -> None:
@@ -322,13 +398,14 @@ def main() -> None:
         remove_autostart()
         return
 
+    explicit_url = bool(args.server_url)
     log("=" * 50)
     log(f"Агент мониторинга запущен (PID {os.getpid()})")
     log(f"Сервер: {config.SERVER_URL}")
     while True:
         try:
             state = load_state()
-            run_once(state)
+            run_once(state, explicit_url=explicit_url)
             save_state(state)
         except Exception as exc:
             log(f"[ошибка цикла] {exc}")
